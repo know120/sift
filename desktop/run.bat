@@ -12,6 +12,12 @@ if not exist ".venv\Scripts\python.exe" (
     )
     ".venv\Scripts\python.exe" -m pip install --upgrade pip
     ".venv\Scripts\python.exe" -m pip install -r requirements.txt -r desktop/requirements.txt
+) else (
+    ".venv\Scripts\python.exe" -c "import PySide6" >nul 2>&1
+    if errorlevel 1 (
+        echo Installing desktop dependencies (PySide6) into .venv...
+        ".venv\Scripts\python.exe" -m pip install -r desktop/requirements.txt
+    )
 )
 
 ".venv\Scripts\python.exe" -m desktop %*
