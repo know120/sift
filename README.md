@@ -11,6 +11,16 @@
   - **Images & Screenshots** (dimensions, orientation, tone, dominant color palette, EXIF camera/date metadata, optional Tesseract OCR, optional CLIP visual search, optional Cloud Vision captioning)
   - **Everything else** (tokenized filenames, folder paths, size, extension, modified date)
 
+### Three Interfaces — One Shared Index
+
+| Interface | Folder | Launch (Linux) | Launch (Windows) |
+| --- | --- | --- | --- |
+| **Local Web UI** | [`sift/`](sift/) | `./run.sh` | `run.bat` |
+| **Native Desktop (PySide6)** | [`desktop/`](desktop/) | `./desktop/run.sh` | `desktop\run.bat` |
+| **Terminal CLI** | [`cli/`](cli/) | `./cli/run.sh "query"` | `cli\run.bat "query"` |
+
+All three read and write the same local SQLite/FTS5 index — index once, search from whichever interface you prefer. See [`desktop/README.md`](desktop/README.md) and [`cli/README.md`](cli/README.md) for full details.
+
 ---
 
 ## Screenshots
@@ -30,6 +40,11 @@
 | Folder Browser | Search & AI Settings |
 | --- | --- |
 | ![Indexed Folders and Directory Browser](docs/screenshots/folders-browser.png) | ![Search and AI Settings](docs/screenshots/settings.png) |
+
+### Native Desktop App (PySide6)
+| Light Mode | Dark Mode |
+| --- | --- |
+| ![Sift PySide6 Desktop Light Mode](docs/screenshots/desktop-pyside6.png) | ![Sift PySide6 Desktop Dark Mode](docs/screenshots/desktop-pyside6-dark.png) |
 
 ---
 

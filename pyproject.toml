@@ -22,6 +22,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+desktop = [
+    "PySide6-Essentials>=6.7.0",
+]
+cli = [
+    "rich>=13.7.0",
+]
 ai = [
     "sentence-transformers>=3.0.0",
     "pytesseract>=0.3.10",
@@ -37,9 +43,11 @@ dev = [
 
 [project.scripts]
 sift = "sift.__main__:main"
+sift-desktop = "desktop.app:main"
+sift-cli = "cli.main:main"
 
 [tool.setuptools.packages.find]
-include = ["sift*"]
+include = ["sift*", "desktop*", "cli*"]
 
 [tool.setuptools.package-data]
 sift = ["static/*"]

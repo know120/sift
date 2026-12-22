@@ -1,0 +1,3 @@
+# Core dependencies are installed from the root requirements.txt.
+# Lightweight Qt bindings (Widgets, Gui, Core) for Windows & Linux:
+PySide6-Essentials>=6.7.0
