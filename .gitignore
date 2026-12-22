@@ -1,0 +1,27 @@
+# Python
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Sift local data & secrets
+.env
+*.db
+*.db-wal
+*.db-shm
+.sift_data/
+thumbnails/
+sample_workspace/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

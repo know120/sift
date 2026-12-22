@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sift-search"
+version = "1.0.0"
+description = "Cross-platform local file search by natural-language description (Windows & Linux)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "pydantic>=2.7.0",
+    "numpy>=1.26.0",
+    "pillow>=10.3.0",
+    "pypdf>=4.2.0",
+    "python-docx>=1.1.0",
+    "python-pptx>=0.6.23",
+    "openpyxl>=3.1.2",
+    "watchdog>=4.0.0",
+]
+
+[project.optional-dependencies]
+ai = [
+    "sentence-transformers>=3.0.0",
+    "pytesseract>=0.3.10",
+]
+fastembed = [
+    "fastembed>=0.4.0",
+    "pytesseract>=0.3.10",
+]
+dev = [
+    "pytest>=8.0.0",
+    "httpx>=0.27.0",
+]
+
+[project.scripts]
+sift = "sift.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["sift*"]
+
+[tool.setuptools.package-data]
+sift = ["static/*"]

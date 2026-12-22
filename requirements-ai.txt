@@ -1,0 +1,7 @@
+# Optional local neural semantic + visual search dependencies
+# Install with: pip install -r requirements-ai.txt
+sentence-transformers>=3.0.0
+pytesseract>=0.3.10
+
+# Lightweight ONNX alternative (no PyTorch required):
+# fastembed>=0.4.0

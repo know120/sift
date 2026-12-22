@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sift — Search files by description</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%231d5b5e'/%3E%3Ccircle cx='14.5' cy='14.5' r='6.5' fill='none' stroke='%23fff' stroke-width='2.6'/%3E%3Cpath d='m23 23-3.6-3.6M12 14.5h5M14.5 12v5' stroke='%23fff' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <meta name="description" content="Cross-platform local desktop file search powered by hybrid lexical, semantic, and optional cloud AI matching." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar" id="topbar">
+      <button class="brand" id="brand-home-btn" type="button" aria-label="Go to Sift home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7"></circle>
+            <path d="m20 20-3.5-3.5"></path>
+            <path d="M8 11h6"></path>
+            <path d="M11 8v6"></path>
+          </svg>
+        </span>
+        <span class="brand-name">Sift</span>
+      </button>
+
+      <div class="topbar-actions">
+        <button class="engine-badge" id="engine-status-btn" type="button" title="Search engine settings">
+          <span class="status-dot" id="engine-dot"></span>
+          <span id="engine-label">Local Hybrid</span>
+        </button>
+
+        <button class="nav-btn" id="open-folders-btn" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"></path>
+          </svg>
+          <span>Folders</span>
+          <span class="nav-count" id="folders-count-badge">0</span>
+        </button>
+
+        <button class="icon-btn" id="theme-toggle-btn" type="button" aria-label="Toggle dark mode" title="Toggle light/dark theme">
+          <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+          </svg>
+          <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+        </button>
+
+        <button class="icon-btn" id="open-settings-btn" type="button" aria-label="Open settings" title="Settings">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
+            <circle cx="12" cy="12" r="3"></circle>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Live Indexing Banner (hidden when idle) -->
+    <div class="indexing-banner" id="indexing-banner" hidden>
+      <div class="indexing-banner-inner">
+        <div class="indexing-info">
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="banner-status-text">Indexing folders…</span>
+          <span class="muted" id="banner-current-file"></span>
+        </div>
+        <div class="indexing-controls">
+          <div class="mini-progress">
+            <div class="mini-progress-bar" id="banner-progress-bar" style="width: 0%"></div>
+          </div>
+          <span class="mono-num" id="banner-progress-count">0/0</span>
+          <button class="text-btn danger" id="banner-cancel-btn" type="button">Stop</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main Search Workspace -->
+    <main class="main-stage" id="main-stage">
+      <section class="search-section" id="search-section">
+        <div class="hero-copy" id="hero-copy">
+          <h1>Find any file by describing it</h1>
+          <p class="hero-subtitle">
+            Search text, code, PDFs, Office docs, and images across Windows and Linux — private and local by default, with optional cloud AI.
+          </p>
+        </div>
+
+        <form class="search-bar" id="search-form" role="search">
+          <span class="search-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"></circle>
+              <path d="m21 21-4.3-4.3"></path>
+            </svg>
+          </span>
+          <input
+            type="text"
+            id="search-input"
+            class="search-input"
+            placeholder="Describe a file… e.g. &quot;blue revenue chart screenshot&quot; or &quot;JWT auth middleware&quot;"
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="Search files by description"
+          />
+          <button class="search-clear" id="search-clear-btn" type="button" aria-label="Clear search" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18M6 6l12 12"></path>
+            </svg>
+          </button>
+          <kbd class="search-kbd" id="search-kbd">Ctrl K</kbd>
+          <button class="search-submit" id="search-submit-btn" type="submit">Search</button>
+        </form>
+
+        <!-- Compact stats line on empty state -->
+        <div class="hero-meta" id="hero-meta">
+          <div class="example-chips" id="example-chips">
+            <span class="chips-label">Try:</span>
+            <button type="button" class="chip" data-query="invoice pdf from acme with gst tax">invoice PDF from Acme</button>
+            <button type="button" class="chip" data-query="python jwt token auth middleware">JWT auth script</button>
+            <button type="button" class="chip" data-query="blue revenue chart screenshot">blue chart screenshot</button>
+            <button type="button" class="chip" data-query="kyoto spring travel itinerary notes">Kyoto trip notes</button>
+            <button type="button" class="chip" data-query="vendor security nda agreement">security NDA doc</button>
+          </div>
+          <p class="index-stats-line" id="index-stats-line">Checking index…</p>
+        </div>
+
+        <!-- Filters Row (visible in results mode) -->
+        <div class="filters-bar" id="filters-bar" hidden>
+          <div class="bucket-tabs" role="tablist" aria-label="Filter by file type">
+            <button type="button" class="bucket-tab active" data-bucket="all" role="tab" aria-selected="true">All</button>
+            <button type="button" class="bucket-tab" data-bucket="text_code" role="tab" aria-selected="false">Text &amp; Code</button>
+            <button type="button" class="bucket-tab" data-bucket="document" role="tab" aria-selected="false">Documents</button>
+            <button type="button" class="bucket-tab" data-bucket="image" role="tab" aria-selected="false">Images</button>
+            <button type="button" class="bucket-tab" data-bucket="other" role="tab" aria-selected="false">Other</button>
+          </div>
+
+          <div class="filter-selects">
+            <select id="filter-folder" aria-label="Filter by folder" class="compact-select">
+              <option value="">All folders</option>
+            </select>
+            <select id="filter-timeframe" aria-label="Filter by modified time" class="compact-select">
+              <option value="any">Any time</option>
+              <option value="today">Past 24 hours</option>
+              <option value="week">Past 7 days</option>
+              <option value="month">Past 30 days</option>
+              <option value="year">Past year</option>
+            </select>
+            <select id="filter-sort" aria-label="Sort results" class="compact-select">
+              <option value="relevance">Best match</option>
+              <option value="recent">Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="name">Name A–Z</option>
+              <option value="size">Largest first</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <!-- Onboarding Card (shown only when 0 folders are indexed) -->
+      <section class="onboarding-card" id="onboarding-card" hidden>
+        <div class="onboarding-content">
+          <h2>Start by choosing folders to index</h2>
+          <p>
+            Sift builds a fast, private search index right on your computer. Add any folder of documents, code, PDFs, or images — or load a small sample set to try it right away.
+          </p>
+          <div class="onboarding-actions">
+            <button type="button" class="primary-btn" id="onboard-add-folder-btn">Add a folder</button>
+            <button type="button" class="secondary-btn" id="onboard-sample-btn">Load sample files</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Recent Files (shown on home state when index has files) -->
+      <section class="recent-section" id="recent-section" hidden>
+        <div class="section-heading">
+          <h2>Recently modified</h2>
+          <button type="button" class="text-btn" id="manage-folders-link">Manage folders</button>
+        </div>
+        <div class="recent-grid" id="recent-grid"></div>
+      </section>
+
+      <!-- Search Results Area -->
+      <section class="results-section" id="results-section" hidden>
+        <div class="results-meta-row" id="results-meta-row">
+          <span id="results-summary-text"></span>
+          <span class="results-engine-note" id="results-engine-note"></span>
+        </div>
+        <div class="results-notes" id="results-notes" hidden></div>
+        <div class="results-list" id="results-list"></div>
+        <div class="empty-results" id="empty-results" hidden>
+          <h3>No matching files found</h3>
+          <p>Try using broader words, removing a filter, or indexing additional folders.</p>
+          <button type="button" class="secondary-btn" id="clear-filters-btn">Clear filters</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Slide-over File Preview Drawer -->
+  <div class="drawer-backdrop" id="preview-backdrop" hidden></div>
+  <aside class="preview-drawer" id="preview-drawer" aria-label="File preview" hidden>
+    <div class="drawer-header">
+      <div class="drawer-title-group">
+        <span class="cat-badge" id="preview-cat-badge">FILE</span>
+        <h2 id="preview-filename">filename</h2>
+      </div>
+      <button type="button" class="icon-btn" id="preview-close-btn" aria-label="Close preview">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 6 6 18M6 6l12 12"></path>
+        </svg>
+      </button>
+    </div>
+
+    <div class="drawer-path" id="preview-path"></div>
+
+    <div class="drawer-actions">
+      <button type="button" class="primary-btn sm" id="preview-open-btn">Open file</button>
+      <button type="button" class="secondary-btn sm" id="preview-reveal-btn">Show in folder</button>
+      <button type="button" class="secondary-btn sm" id="preview-copy-btn">Copy path</button>
+      <button type="button" class="secondary-btn sm" id="preview-reindex-btn">Re-index</button>
+    </div>
+
+    <div class="drawer-body">
+      <div class="preview-image-box" id="preview-image-box" hidden>
+        <img id="preview-image" alt="File preview" />
+        <div class="color-swatches" id="preview-color-swatches"></div>
+      </div>
+
+      <div class="preview-block" id="preview-ai-block">
+        <div class="preview-block-head">
+          <h3>Description</h3>
+          <button type="button" class="text-btn" id="preview-describe-ai-btn">Enhance with Cloud AI</button>
+        </div>
+        <p class="preview-desc-text" id="preview-description-text"></p>
+      </div>
+
+      <div class="preview-block" id="preview-content-block" hidden>
+        <div class="preview-block-head">
+          <h3>Extracted content</h3>
+          <span class="muted small" id="preview-content-hint"></span>
+        </div>
+        <pre class="preview-code" id="preview-code-content"></pre>
+      </div>
+
+      <div class="preview-block">
+        <h3>Details</h3>
+        <dl class="meta-grid" id="preview-meta-grid"></dl>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Folders & Indexing Modal -->
+  <div class="modal-backdrop" id="folders-modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="folders-modal-title">
+      <div class="modal-header">
+        <h2 id="folders-modal-title">Indexed folders</h2>
+        <button type="button" class="icon-btn" id="folders-close-btn" aria-label="Close folders dialog">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18M6 6l12 12"></path>
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div class="add-folder-row">
+          <input type="text" id="folder-path-input" class="text-input" placeholder="Paste folder path (e.g. C:\Users\You\Documents or /home/you/docs)" />
+          <button type="button" class="secondary-btn" id="browse-toggle-btn">Browse…</button>
+          <button type="button" class="primary-btn" id="add-folder-submit-btn">Add folder</button>
+        </div>
+
+        <!-- Inline Cross-platform Directory Browser -->
+        <div class="fs-browser" id="fs-browser" hidden>
+          <div class="fs-browser-bar">
+            <button type="button" class="secondary-btn sm" id="fs-up-btn">Up</button>
+            <div class="fs-current" id="fs-current-path">/</div>
+            <button type="button" class="primary-btn sm" id="fs-select-btn">Use this folder</button>
+          </div>
+          <div class="fs-roots" id="fs-roots"></div>
+          <div class="fs-dirs" id="fs-dirs"></div>
+        </div>
+
+        <div class="modal-list-head">
+          <span class="muted small" id="folders-summary">0 folders watched</span>
+          <div class="modal-list-actions">
+            <button type="button" class="text-btn" id="modal-load-sample-btn">Load sample files</button>
+            <button type="button" class="text-btn" id="reindex-all-btn">Re-index all</button>
+          </div>
+        </div>
+
+        <div class="folder-list" id="folder-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div class="modal-backdrop" id="settings-modal-backdrop" hidden>
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+      <div class="modal-header">
+        <h2 id="settings-modal-title">Search &amp; AI Settings</h2>
+        <button type="button" class="icon-btn" id="settings-close-btn" aria-label="Close settings dialog">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18M6 6l12 12"></path>
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-body settings-grid">
+        <div class="settings-group">
+          <h3>Search mode</h3>
+          <div class="mode-cards">
+            <label class="mode-card">
+              <input type="radio" name="search_mode" value="hybrid_local" id="mode-local" />
+              <div>
+                <strong>Local only (Default)</strong>
+                <p>100% private &amp; offline. Uses FTS5, synonym expansion, metadata, and optional local neural embeddings/CLIP.</p>
+              </div>
+            </label>
+            <label class="mode-card">
+              <input type="radio" name="search_mode" value="hybrid_cloud" id="mode-cloud" />
+              <div>
+                <strong>Local + Cloud AI</strong>
+                <p>Combines local search with Gemini or OpenAI query expansion, result reranking, and image captioning.</p>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <h3>Local AI backend</h3>
+          <div class="status-panel" id="local-ai-status-panel"></div>
+          <div class="field-row">
+            <label class="checkbox-label">
+              <input type="checkbox" id="set-local-embeddings" />
+              <span>Enable local dense embeddings &amp; CLIP when installed</span>
+            </label>
+          </div>
+          <div class="field-row two-col">
+            <div>
+              <label class="field-label" for="set-embedding-model">Text embedding model</label>
+              <input type="text" id="set-embedding-model" class="text-input" placeholder="all-MiniLM-L6-v2" />
+            </div>
+            <div>
+              <label class="field-label" for="set-clip-model">Visual image model (CLIP)</label>
+              <input type="text" id="set-clip-model" class="text-input" placeholder="clip-ViT-B-32" />
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <h3>Cloud AI enhancement (optional)</h3>
+          <div class="field-row two-col">
+            <div>
+              <label class="field-label" for="set-cloud-provider">Provider</label>
+              <select id="set-cloud-provider" class="text-input">
+                <option value="none">Disabled</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="openai">OpenAI</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="set-cloud-model">Model name</label>
+              <input type="text" id="set-cloud-model" class="text-input" placeholder="gemini-2.5-flash" />
+            </div>
+          </div>
+          <div class="field-row">
+            <label class="field-label" for="set-cloud-key">API key <span class="muted">(or set GEMINI_API_KEY / OPENAI_API_KEY env var)</span></label>
+            <div class="key-row">
+              <input type="password" id="set-cloud-key" class="text-input" placeholder="Paste API key…" autocomplete="off" />
+              <button type="button" class="secondary-btn" id="test-cloud-btn">Test connection</button>
+            </div>
+            <p class="field-hint" id="cloud-key-hint"></p>
+          </div>
+          <div class="checkbox-stack">
+            <label class="checkbox-label">
+              <input type="checkbox" id="set-cloud-expand" />
+              <span>Expand descriptions into search synonyms using Cloud AI</span>
+            </label>
+            <label class="checkbox-label">
+              <input type="checkbox" id="set-cloud-rerank" />
+              <span>Rerank top results &amp; explain why each file matched</span>
+            </label>
+            <label class="checkbox-label">
+              <input type="checkbox" id="set-cloud-caption" />
+              <span>Auto-caption new images with Cloud Vision during indexing</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <h3>Indexing behavior</h3>
+          <div class="field-row two-col">
+            <div>
+              <label class="field-label" for="set-max-mb">Max file size for text extraction (MB)</label>
+              <input type="number" id="set-max-mb" class="text-input" min="1" max="500" />
+            </div>
+            <div class="checkbox-stack bottom-align">
+              <label class="checkbox-label">
+                <input type="checkbox" id="set-auto-watch" />
+                <span>Auto-watch folders for changes</span>
+              </label>
+              <label class="checkbox-label">
+                <input type="checkbox" id="set-index-hidden" />
+                <span>Index hidden dotfiles &amp; folders</span>
+              </label>
+            </div>
+          </div>
+          <div class="field-row">
+            <label class="field-label" for="set-ignore-patterns">Ignored folder/file patterns (comma-separated)</label>
+            <input type="text" id="set-ignore-patterns" class="text-input" />
+          </div>
+        </div>
+
+        <div class="modal-footer-row">
+          <button type="button" class="text-btn danger" id="clear-index-btn">Clear entire index</button>
+          <div class="footer-btns">
+            <button type="button" class="secondary-btn" id="settings-cancel-btn">Cancel</button>
+            <button type="button" class="primary-btn" id="settings-save-btn">Save settings</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast notifications -->
+  <div class="toast-container" id="toast-container" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
