@@ -13,6 +13,26 @@
 
 ---
 
+## Screenshots
+
+### Home & Recently Modified
+![Sift Home Screen](docs/screenshots/home.png)
+
+### Natural-Language Search (Light & Dark Themes)
+| Light Mode | Dark Mode |
+| --- | --- |
+| ![Search Results in Light Mode](docs/screenshots/search-light.png) | ![Search Results in Dark Mode](docs/screenshots/search-dark.png) |
+
+### Preview Drawer (with Palette & Metadata)
+![File Preview Drawer](docs/screenshots/preview-drawer.png)
+
+### Indexed Folders & Settings
+| Folder Browser | Search & AI Settings |
+| --- | --- |
+| ![Indexed Folders and Directory Browser](docs/screenshots/folders-browser.png) | ![Search and AI Settings](docs/screenshots/settings.png) |
+
+---
+
 ## Quick Start
 
 ### Linux (Ubuntu, Debian, Fedora, Arch, etc.)
