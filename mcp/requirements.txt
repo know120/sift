@@ -1,0 +1,2 @@
+# The Sift MCP server uses Python's standard library (JSON-RPC 2.0 over stdio)
+# and requires no additional packages beyond the root requirements.txt.
