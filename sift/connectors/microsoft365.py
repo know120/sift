@@ -16,10 +16,12 @@ from .base import (
     parse_iso_timestamp,
     strip_html,
 )
+from .managed_config import resolve_connector_settings
 
 
 def _tenant(settings: dict[str, Any]) -> str:
-    return str(settings.get("microsoft_tenant_id") or "organizations").strip() or "organizations"
+    eff = resolve_connector_settings(settings)
+    return str(eff.get("microsoft_tenant_id") or "organizations").strip() or "organizations"
 
 
 def microsoft_authorize_url(settings: dict[str, Any]) -> str:
@@ -31,12 +33,13 @@ def microsoft_token_url(settings: dict[str, Any]) -> str:
 
 
 def microsoft_scopes(settings: dict[str, Any]) -> list[str]:
+    eff = resolve_connector_settings(settings)
     scopes = ["offline_access", "User.Read"]
-    if settings.get("microsoft_enable_mail", True):
+    if eff.get("microsoft_enable_mail", True):
         scopes.append("Mail.Read")
-    if settings.get("microsoft_enable_files", True):
+    if eff.get("microsoft_enable_files", True):
         scopes.extend(["Files.Read.All", "Sites.Read.All"])
-    if settings.get("microsoft_enable_teams", True):
+    if eff.get("microsoft_enable_teams", True):
         scopes.extend(["Chat.Read", "ChannelMessage.Read.All"])
     return scopes
 
@@ -52,12 +55,13 @@ def fetch_microsoft_profile(access_token: str) -> dict[str, str]:
 
 
 def get_microsoft_token(oauth: OAuthManager, settings: dict[str, Any]) -> str | None:
+    eff = resolve_connector_settings(settings)
     return oauth.get_valid_access_token(
         "microsoft",
-        token_url=microsoft_token_url(settings),
-        client_id=str(settings.get("microsoft_client_id") or "").strip(),
-        client_secret=str(settings.get("microsoft_client_secret") or "").strip(),
-        scopes=microsoft_scopes(settings),
+        token_url=microsoft_token_url(eff),
+        client_id=str(eff.get("microsoft_client_id") or "").strip(),
+        client_secret=str(eff.get("microsoft_client_secret") or "").strip(),
+        scopes=microsoft_scopes(eff),
     )
 
 
@@ -228,16 +232,17 @@ def search_microsoft365(
     if not wanted or not query.strip():
         return [], []
 
-    token = get_microsoft_token(oauth, settings)
+    eff = resolve_connector_settings(settings)
+    token = get_microsoft_token(oauth, eff)
     if not token:
         return [], []
 
     tasks: dict[str, Any] = {}
-    if "outlook" in wanted and settings.get("microsoft_enable_mail", True):
+    if "outlook" in wanted and eff.get("microsoft_enable_mail", True):
         tasks["outlook"] = lambda: _search_outlook(token, query, limit)
-    if "onedrive" in wanted and settings.get("microsoft_enable_files", True):
+    if "onedrive" in wanted and eff.get("microsoft_enable_files", True):
         tasks["onedrive"] = lambda: _search_onedrive(token, query, limit)
-    if "teams" in wanted and settings.get("microsoft_enable_teams", True):
+    if "teams" in wanted and eff.get("microsoft_enable_teams", True):
         tasks["teams"] = lambda: _search_teams(token, query, limit)
 
     if not tasks:

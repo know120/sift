@@ -24,6 +24,8 @@ from .config import get_data_dir, get_thumb_dir
 from .connectors import (
     OAuthManager,
     TokenStore,
+    managed_meta,
+    resolve_connector_settings,
     test_google_connection,
     test_microsoft_connection,
 )
@@ -112,33 +114,40 @@ def _mask_settings(settings: dict[str, Any]) -> dict[str, Any]:
 
 
 def _connectors_summary(oauth: OAuthManager, settings: dict[str, Any]) -> dict[str, Any]:
+    eff = resolve_connector_settings(settings)
+    mm = managed_meta(settings)
     g_tok = oauth.store.get("google")
     m_tok = oauth.store.get("microsoft")
     return {
-        "federated_enabled": bool(settings.get("federated_search_enabled", True)),
+        "federated_enabled": bool(eff.get("federated_search_enabled", True)),
+        "managed_file": mm["managed_file"],
         "google": {
-            "configured": bool(str(settings.get("google_client_id") or "").strip()),
+            "configured": bool(mm["google_client_id"]),
+            "managed": mm["google_managed"],
+            "config_source": mm["google_source"],
             "connected": bool(g_tok),
             "account": (g_tok or {}).get("account", ""),
             "display_name": (g_tok or {}).get("display_name", ""),
             "auth": oauth.auth_state("google"),
             "services": {
-                "gmail": bool(settings.get("google_enable_gmail", True)),
-                "gdrive": bool(settings.get("google_enable_drive", True)),
-                "gchat": bool(settings.get("google_enable_chat", True)),
+                "gmail": bool(eff.get("google_enable_gmail", True)),
+                "gdrive": bool(eff.get("google_enable_drive", True)),
+                "gchat": bool(eff.get("google_enable_chat", True)),
             },
         },
         "microsoft": {
-            "configured": bool(str(settings.get("microsoft_client_id") or "").strip()),
+            "configured": bool(mm["microsoft_client_id"]),
+            "managed": mm["microsoft_managed"],
+            "config_source": mm["microsoft_source"],
             "connected": bool(m_tok),
             "account": (m_tok or {}).get("account", ""),
             "display_name": (m_tok or {}).get("display_name", ""),
-            "tenant_id": str(settings.get("microsoft_tenant_id") or "organizations"),
+            "tenant_id": mm["microsoft_tenant_id"],
             "auth": oauth.auth_state("microsoft"),
             "services": {
-                "outlook": bool(settings.get("microsoft_enable_mail", True)),
-                "onedrive": bool(settings.get("microsoft_enable_files", True)),
-                "teams": bool(settings.get("microsoft_enable_teams", True)),
+                "outlook": bool(eff.get("microsoft_enable_mail", True)),
+                "onedrive": bool(eff.get("microsoft_enable_files", True)),
+                "teams": bool(eff.get("microsoft_enable_teams", True)),
             },
         },
     }
@@ -449,7 +458,7 @@ def create_app(db_path: Path | None = None, start_services: bool = True) -> Fast
     def api_connector_connect(provider: str, open_browser: bool = Query(True)) -> dict[str, Any]:
         if provider not in {"google", "microsoft"}:
             raise HTTPException(status_code=404, detail="Unknown connector provider.")
-        settings = db.get_settings()
+        settings = resolve_connector_settings(db.get_settings())
         try:
             if provider == "google":
                 state = oauth.start_pkce_flow(

@@ -16,18 +16,20 @@ from .base import (
     parse_iso_timestamp,
     strip_html,
 )
+from .managed_config import resolve_connector_settings
 
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 
 
 def google_scopes(settings: dict[str, Any]) -> list[str]:
+    eff = resolve_connector_settings(settings)
     scopes = ["openid", "email", "profile"]
-    if settings.get("google_enable_gmail", True):
+    if eff.get("google_enable_gmail", True):
         scopes.append("https://www.googleapis.com/auth/gmail.readonly")
-    if settings.get("google_enable_drive", True):
+    if eff.get("google_enable_drive", True):
         scopes.append("https://www.googleapis.com/auth/drive.readonly")
-    if settings.get("google_enable_chat", True):
+    if eff.get("google_enable_chat", True):
         scopes.append("https://www.googleapis.com/auth/chat.spaces.readonly")
         scopes.append("https://www.googleapis.com/auth/chat.messages.readonly")
     return scopes
@@ -50,12 +52,13 @@ def _auth_header(token: str) -> dict[str, str]:
 
 
 def get_google_token(oauth: OAuthManager, settings: dict[str, Any]) -> str | None:
+    eff = resolve_connector_settings(settings)
     return oauth.get_valid_access_token(
         "google",
         token_url=GOOGLE_TOKEN_URL,
-        client_id=str(settings.get("google_client_id") or "").strip(),
-        client_secret=str(settings.get("google_client_secret") or "").strip(),
-        scopes=google_scopes(settings),
+        client_id=str(eff.get("google_client_id") or "").strip(),
+        client_secret=str(eff.get("google_client_secret") or "").strip(),
+        scopes=google_scopes(eff),
     )
 
 
@@ -264,16 +267,17 @@ def search_google_workspace(
     if not wanted or not query.strip():
         return [], []
 
-    token = get_google_token(oauth, settings)
+    eff = resolve_connector_settings(settings)
+    token = get_google_token(oauth, eff)
     if not token:
         return [], []
 
     tasks: dict[str, Any] = {}
-    if "gmail" in wanted and settings.get("google_enable_gmail", True):
+    if "gmail" in wanted and eff.get("google_enable_gmail", True):
         tasks["gmail"] = lambda: _search_gmail(token, query, limit)
-    if "gdrive" in wanted and settings.get("google_enable_drive", True):
+    if "gdrive" in wanted and eff.get("google_enable_drive", True):
         tasks["gdrive"] = lambda: _search_gdrive(token, query, limit)
-    if "gchat" in wanted and settings.get("google_enable_chat", True):
+    if "gchat" in wanted and eff.get("google_enable_chat", True):
         tasks["gchat"] = lambda: _search_gchat(token, query, limit)
 
     if not tasks:

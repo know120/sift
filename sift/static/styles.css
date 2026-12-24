@@ -1621,6 +1621,16 @@ select {
   gap: 12px;
 }
 
+.connector-details {
+  margin-top: 8px;
+}
+
+.connector-details > summary {
+  cursor: pointer;
+  user-select: none;
+  margin-bottom: 4px;
+}
+
 .source-pill {
   padding: 2px 7px;
   border-radius: var(--radius-pill);

@@ -55,6 +55,8 @@ from sift.config import get_data_dir
 from sift.connectors import (
     OAuthManager,
     TokenStore,
+    managed_meta,
+    resolve_connector_settings,
     test_google_connection,
     test_microsoft_connection,
 )
@@ -465,12 +467,26 @@ class SettingsDialog(QDialog):
         # Connected work accounts (Google Workspace & Microsoft 365)
         work_grp = QGroupBox("Connected Work Accounts (Mail, Chat && Cloud Files)")
         wl = QFormLayout(work_grp)
+        mm = managed_meta(self.raw)
         self.chk_federated = QCheckBox("Include connected Google Workspace && Microsoft 365 in search")
         self.chk_federated.setChecked(bool(self.raw.get("federated_search_enabled", True)))
         wl.addRow(self.chk_federated)
 
+        if mm["google_managed"] or mm["microsoft_managed"]:
+            src_bits = []
+            if mm["google_managed"]:
+                src_bits.append(f"Google ({mm['google_source']})")
+            if mm["microsoft_managed"]:
+                src_bits.append(f"Microsoft 365 ({mm['microsoft_source']})")
+            note = QLabel(f"SSO pre-configured for: {', '.join(src_bits)} — just click Sign in.")
+            note.setObjectName("muted")
+            note.setWordWrap(True)
+            wl.addRow(note)
+
         self.txt_g_cid = QLineEdit(str(self.raw.get("google_client_id") or ""))
-        self.txt_g_cid.setPlaceholderText("xxxx.apps.googleusercontent.com")
+        self.txt_g_cid.setPlaceholderText(
+            "Pre-configured via SSO" if mm["google_managed"] else "xxxx.apps.googleusercontent.com"
+        )
         self.txt_g_sec = QLineEdit()
         self.txt_g_sec.setEchoMode(QLineEdit.EchoMode.Password)
         g_sec_raw = str(self.raw.get("google_client_secret") or "")
@@ -493,8 +509,10 @@ class SettingsDialog(QDialog):
         wl.addRow("Google services:", g_svcs)
 
         self.txt_m_cid = QLineEdit(str(self.raw.get("microsoft_client_id") or ""))
-        self.txt_m_cid.setPlaceholderText("Entra App (Client) ID")
-        self.txt_m_tid = QLineEdit(str(self.raw.get("microsoft_tenant_id") or "organizations"))
+        self.txt_m_cid.setPlaceholderText(
+            "Pre-configured via SSO" if mm["microsoft_managed"] else "Entra App (Client) ID"
+        )
+        self.txt_m_tid = QLineEdit(str(self.raw.get("microsoft_tenant_id") or mm["microsoft_tenant_id"] or "organizations"))
         self.txt_m_sec = QLineEdit()
         self.txt_m_sec.setEchoMode(QLineEdit.EchoMode.Password)
         m_sec_raw = str(self.raw.get("microsoft_client_secret") or "")
@@ -616,7 +634,7 @@ class SettingsDialog(QDialog):
     def _connect_work(self, provider: str) -> None:
         if self.oauth is None:
             return
-        cfg = self.db.update_settings(self._collect_updates())
+        cfg = resolve_connector_settings(self.db.update_settings(self._collect_updates()))
         try:
             if provider == "google":
                 self.oauth.start_pkce_flow(

@@ -23,6 +23,8 @@ from sift.config import DEFAULT_SETTINGS, get_data_dir
 from sift.connectors import (
     OAuthManager,
     TokenStore,
+    managed_meta,
+    resolve_connector_settings,
     test_google_connection,
     test_microsoft_connection,
 )
@@ -504,7 +506,8 @@ def cmd_connectors(args: argparse.Namespace) -> int:
 
     db, _, _, oauth = _open_context(args.data_dir)
     try:
-        cfg = db.get_settings()
+        cfg = resolve_connector_settings(db.get_settings())
+        mm = managed_meta(cfg)
         action = args.conn_action
 
         if action == "status":
@@ -512,8 +515,11 @@ def cmd_connectors(args: argparse.Namespace) -> int:
             m_tok = oauth.store.get("microsoft")
             payload = {
                 "federated_search_enabled": bool(cfg.get("federated_search_enabled", True)),
+                "managed_file": mm["managed_file"],
                 "google": {
-                    "configured": bool(str(cfg.get("google_client_id") or "").strip()),
+                    "configured": bool(mm["google_client_id"]),
+                    "managed": mm["google_managed"],
+                    "config_source": mm["google_source"],
                     "connected": bool(g_tok),
                     "account": (g_tok or {}).get("account", ""),
                     "services": {
@@ -523,10 +529,12 @@ def cmd_connectors(args: argparse.Namespace) -> int:
                     },
                 },
                 "microsoft": {
-                    "configured": bool(str(cfg.get("microsoft_client_id") or "").strip()),
+                    "configured": bool(mm["microsoft_client_id"]),
+                    "managed": mm["microsoft_managed"],
+                    "config_source": mm["microsoft_source"],
                     "connected": bool(m_tok),
                     "account": (m_tok or {}).get("account", ""),
-                    "tenant_id": str(cfg.get("microsoft_tenant_id") or "organizations"),
+                    "tenant_id": mm["microsoft_tenant_id"],
                     "services": {
                         "outlook": bool(cfg.get("microsoft_enable_mail", True)),
                         "onedrive": bool(cfg.get("microsoft_enable_files", True)),

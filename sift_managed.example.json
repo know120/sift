@@ -1,0 +1,11 @@
+{
+  "google_client_id": "YOUR_GOOGLE_DESKTOP_CLIENT_ID.apps.googleusercontent.com",
+  "google_enable_gmail": true,
+  "google_enable_drive": true,
+  "google_enable_chat": true,
+  "microsoft_client_id": "YOUR_ENTRA_APPLICATION_CLIENT_ID",
+  "microsoft_tenant_id": "organizations",
+  "microsoft_enable_mail": true,
+  "microsoft_enable_files": true,
+  "microsoft_enable_teams": true
+}

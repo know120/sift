@@ -14,6 +14,7 @@ build/
 # Sift local data & secrets
 .env
 tokens.json
+sift_managed.json
 *.db
 *.db-wal
 *.db-shm

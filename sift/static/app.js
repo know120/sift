@@ -721,6 +721,20 @@ function renderConnectorsState(connectors) {
     const statusEl = $(`${prov}-conn-status`);
     const connBtn = $(`${prov}-connect-btn`);
     const discBtn = $(`${prov}-disconnect-btn`);
+    const detailsEl = $(`${prov}-app-details`);
+    const summaryEl = $(`${prov}-details-summary`);
+    const defaultBtnLabel = prov === "google" ? "Sign in with Google" : "Sign in with Microsoft";
+
+    if (detailsEl && summaryEl) {
+      if (info.managed) {
+        detailsEl.open = false;
+        summaryEl.textContent = `Pre-configured via ${info.config_source} (click to inspect/override)`;
+      } else {
+        detailsEl.open = !info.connected;
+        summaryEl.textContent = prov === "google" ? "App registration (OAuth Client ID)" : "App registration (Entra Client ID)";
+      }
+    }
+
     if (info.connected) {
       const who = info.account || info.display_name || "Connected";
       statusEl.textContent = `Connected as ${who}`;
@@ -732,11 +746,15 @@ function renderConnectorsState(connectors) {
       discBtn.hidden = true;
     } else if (info.auth && info.auth.state === "error") {
       statusEl.textContent = `Error: ${info.auth.error}`;
-      connBtn.textContent = "Sign in";
+      connBtn.textContent = defaultBtnLabel;
+      discBtn.hidden = true;
+    } else if (info.managed) {
+      statusEl.textContent = `SSO ready (${info.config_source}) — click to sign in`;
+      connBtn.textContent = defaultBtnLabel;
       discBtn.hidden = true;
     } else {
-      statusEl.textContent = info.configured ? "Ready to sign in" : "Add Client ID to connect";
-      connBtn.textContent = "Sign in";
+      statusEl.textContent = info.configured ? "Ready to sign in" : "Add Client ID (or set env var) to connect";
+      connBtn.textContent = defaultBtnLabel;
       discBtn.hidden = true;
     }
   }

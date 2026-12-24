@@ -250,3 +250,71 @@ def test_federated_search_api_and_cli(tmp_path: Path, capsys, monkeypatch):
     assert cli_main(["--data-dir", str(tmp_path / "data"), "connectors", "status"]) == 0
     cli_status = json.loads(capsys.readouterr().out)
     assert "google" in cli_status and "microsoft" in cli_status
+
+
+def test_managed_config_and_env_precedence(tmp_path: Path, monkeypatch):
+    from sift.connectors.managed_config import managed_meta, resolve_connector_settings
+
+    managed_file = tmp_path / "sift_managed.json"
+    managed_file.write_text(
+        json.dumps(
+            {
+                "google_client_id": "file-google-id",
+                "google_enable_chat": False,
+                "microsoft_client_id": "file-ms-id",
+                "microsoft_tenant_id": "file-tenant-id",
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("SIFT_MANAGED_CONFIG", str(managed_file))
+    monkeypatch.setenv("SIFT_GOOGLE_CLIENT_ID", "env-google-id")
+    monkeypatch.delenv("SIFT_MICROSOFT_CLIENT_ID", raising=False)
+    monkeypatch.delenv("SIFT_MICROSOFT_TENANT_ID", raising=False)
+
+    sqlite_settings = {
+        "google_client_id": "db-google-id",
+        "google_enable_chat": True,
+        "microsoft_client_id": "db-ms-id",
+        "microsoft_tenant_id": "organizations",
+    }
+    eff = resolve_connector_settings(sqlite_settings)
+    assert eff["google_client_id"] == "env-google-id"       # env beats file & db
+    assert eff["google_enable_chat"] is False               # file bool beats db
+    assert eff["microsoft_client_id"] == "file-ms-id"       # file beats db
+    assert eff["microsoft_tenant_id"] == "file-tenant-id"
+
+    mm = managed_meta(sqlite_settings)
+    assert mm["google_managed"] is True and mm["google_source"] == "env"
+    assert mm["microsoft_managed"] is True and mm["microsoft_source"] == "managed_file"
+
+
+def test_connect_api_uses_env_vars_for_sso(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("SIFT_DATA_DIR", str(tmp_path / "sso_data"))
+    monkeypatch.setenv("SIFT_GOOGLE_CLIENT_ID", "org-google-sso.apps.googleusercontent.com")
+    monkeypatch.setenv("SIFT_MICROSOFT_CLIENT_ID", "org-ms-sso-id")
+    monkeypatch.setenv("SIFT_MICROSOFT_TENANT_ID", "contoso.onmicrosoft.com")
+
+    app = create_app(db_path=tmp_path / "sso.db", start_services=False)
+    client = TestClient(app)
+
+    status = client.get("/api/connectors/status").json()
+    assert status["google"]["configured"] is True
+    assert status["google"]["managed"] is True
+    assert status["google"]["config_source"] == "env"
+    assert status["microsoft"]["configured"] is True
+    assert status["microsoft"]["managed"] is True
+    assert status["microsoft"]["tenant_id"] == "contoso.onmicrosoft.com"
+
+    # Connect endpoint starts PKCE flow using env vars without needing DB Client ID
+    with patch("sift.connectors.base.threading.Thread"):
+        rg = client.post("/api/connectors/google/connect?open_browser=false")
+        assert rg.status_code == 200
+        assert "org-google-sso.apps.googleusercontent.com" in rg.json()["auth"]["auth_url"]
+
+        rm = client.post("/api/connectors/microsoft/connect?open_browser=false")
+        assert rm.status_code == 200
+        auth_url = rm.json()["auth"]["auth_url"]
+        assert "org-ms-sso-id" in auth_url
+        assert "contoso.onmicrosoft.com" in auth_url
+

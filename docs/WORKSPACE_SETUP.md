@@ -6,6 +6,48 @@ OAuth tokens are stored locally in your Sift data directory (`tokens.json`, `060
 
 ---
 
+## 0. Team / IT Deployment (One-Click SSO for End Users)
+
+Only **one person / IT admin** needs to create the OAuth Client ID(s) below. Distribute them via **environment variables** or a **`sift_managed.json`** file, and every employee just clicks **Sign in with Google** or **Sign in with Microsoft** — no Client ID entry required.
+
+**Option A — Environment variables** (highest precedence):
+
+```bash
+export SIFT_GOOGLE_CLIENT_ID="YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com"
+# Optional: export SIFT_GOOGLE_CLIENT_SECRET="..."
+export SIFT_MICROSOFT_CLIENT_ID="YOUR_ENTRA_CLIENT_ID"
+export SIFT_MICROSOFT_TENANT_ID="YOUR_TENANT_ID"   # or "organizations"
+# Optional: export SIFT_MICROSOFT_CLIENT_SECRET="..."
+```
+
+On Windows PowerShell:
+
+```powershell
+$env:SIFT_GOOGLE_CLIENT_ID="YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com"
+$env:SIFT_MICROSOFT_CLIENT_ID="YOUR_ENTRA_CLIENT_ID"
+$env:SIFT_MICROSOFT_TENANT_ID="YOUR_TENANT_ID"
+```
+
+**Option B — Managed JSON file** (copy [`sift_managed.example.json`](../sift_managed.example.json) to `sift_managed.json` in the repo root, in Sift's data directory, or point `SIFT_MANAGED_CONFIG` to a shared path):
+
+```json
+{
+  "google_client_id": "YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com",
+  "google_enable_gmail": true,
+  "google_enable_drive": true,
+  "google_enable_chat": true,
+  "microsoft_client_id": "YOUR_ENTRA_CLIENT_ID",
+  "microsoft_tenant_id": "YOUR_TENANT_ID",
+  "microsoft_enable_mail": true,
+  "microsoft_enable_files": true,
+  "microsoft_enable_teams": true
+}
+```
+
+Precedence: **environment variables → `sift_managed.json` → Settings UI (SQLite)**.
+
+---
+
 ## 1. Google Workspace (Work Account)
 
 Searches: **Gmail**, **Google Drive** (including Shared Drives), and **Google Chat** (requires Business/Enterprise Google Workspace).
