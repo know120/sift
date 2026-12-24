@@ -20,6 +20,24 @@ from sift.cloud import (
     summarize_file_with_cloud,
 )
 from sift.config import DEFAULT_SETTINGS, get_data_dir
+from sift.connectors import (
+    OAuthManager,
+    TokenStore,
+    test_google_connection,
+    test_microsoft_connection,
+)
+from sift.connectors.google_workspace import (
+    GOOGLE_AUTH_URL,
+    GOOGLE_TOKEN_URL,
+    fetch_google_profile,
+    google_scopes,
+)
+from sift.connectors.microsoft365 import (
+    fetch_microsoft_profile,
+    microsoft_authorize_url,
+    microsoft_scopes,
+    microsoft_token_url,
+)
 from sift.db import Database
 from sift.embeddings import EmbeddingEngine
 from sift.extractors import ocr_available
@@ -53,14 +71,17 @@ KNOWN_COMMANDS = {
     "open",
     "reveal",
     "describe",
+    "connectors",
     "config",
     "clear",
     "-h",
     "--help",
 }
 
+_SECRET_SETTINGS = {"gemini_api_key", "openai_api_key", "google_client_secret", "microsoft_client_secret"}
 
-def _open_context(data_dir: str | None = None) -> tuple[Database, EmbeddingEngine, Indexer]:
+
+def _open_context(data_dir: str | None = None) -> tuple[Database, EmbeddingEngine, Indexer, OAuthManager]:
     if data_dir:
         os.environ["SIFT_DATA_DIR"] = str(Path(data_dir).expanduser().resolve())
     db = Database()
@@ -71,7 +92,8 @@ def _open_context(data_dir: str | None = None) -> tuple[Database, EmbeddingEngin
         clip_model_name=str(cfg.get("clip_model", "clip-ViT-B-32")),
     )
     indexer = Indexer(db=db, embeddings=embeddings)
-    return db, embeddings, indexer
+    oauth = OAuthManager(store=TokenStore(db.db_path.parent / "tokens.json"))
+    return db, embeddings, indexer, oauth
 
 
 def _resolve_folder_id(db: Database, ref: str | None) -> int | None:
@@ -111,7 +133,7 @@ def _score_bar(score: float, width: int = 8) -> str:
 
 def cmd_search(args: argparse.Namespace) -> int:
     query = " ".join(args.query).strip()
-    db, embeddings, _ = _open_context(args.data_dir)
+    db, embeddings, _, oauth = _open_context(args.data_dir)
     try:
         folder_id = _resolve_folder_id(db, args.folder)
         use_cloud: bool | None = None
@@ -119,6 +141,7 @@ def cmd_search(args: argparse.Namespace) -> int:
             use_cloud = True
         elif args.no_cloud:
             use_cloud = False
+        sources = [s.strip() for s in args.source.split(",") if s.strip()] if args.source else None
 
         res = run_search(
             db,
@@ -130,6 +153,8 @@ def cmd_search(args: argparse.Namespace) -> int:
             sort=args.sort,
             limit=args.limit,
             use_cloud=use_cloud,
+            oauth=oauth,
+            sources=sources,
         )
     finally:
         db.close()
@@ -208,7 +233,7 @@ def cmd_search(args: argparse.Namespace) -> int:
 
 
 def cmd_folders(args: argparse.Namespace) -> int:
-    db, embeddings, indexer = _open_context(args.data_dir)
+    db, embeddings, indexer = _open_context(args.data_dir)[:3]
     try:
         action = args.folders_action
 
@@ -281,7 +306,7 @@ def cmd_folders(args: argparse.Namespace) -> int:
 
 
 def cmd_index(args: argparse.Namespace) -> int:
-    db, _, indexer = _open_context(args.data_dir)
+    db, _, indexer = _open_context(args.data_dir)[:3]
     try:
         if args.folder:
             fid = _resolve_folder_id(db, args.folder)
@@ -315,7 +340,7 @@ def cmd_index(args: argparse.Namespace) -> int:
 
 
 def cmd_stats(args: argparse.Namespace) -> int:
-    db, embeddings, _ = _open_context(args.data_dir)
+    db, embeddings, _ = _open_context(args.data_dir)[:3]
     try:
         stats = db.get_stats()
         cfg = db.get_settings()
@@ -352,7 +377,7 @@ def cmd_stats(args: argparse.Namespace) -> int:
 
 
 def cmd_info(args: argparse.Namespace) -> int:
-    db, _, _ = _open_context(args.data_dir)
+    db, _, _ = _open_context(args.data_dir)[:3]
     try:
         record = db.get_file(args.file_id)
         if not record:
@@ -397,7 +422,7 @@ def cmd_info(args: argparse.Namespace) -> int:
 
 
 def cmd_open_or_reveal(args: argparse.Namespace, reveal: bool = False) -> int:
-    db, _, _ = _open_context(args.data_dir)
+    db, _, _ = _open_context(args.data_dir)[:3]
     try:
         record = db.get_file(args.file_id)
         if not record:
@@ -411,7 +436,7 @@ def cmd_open_or_reveal(args: argparse.Namespace, reveal: bool = False) -> int:
 
 
 def cmd_describe(args: argparse.Namespace) -> int:
-    db, embeddings, _ = _open_context(args.data_dir)
+    db, embeddings, _ = _open_context(args.data_dir)[:3]
     try:
         cfg = db.get_settings()
         c_stat = cloud_status(cfg)
@@ -440,12 +465,12 @@ def cmd_describe(args: argparse.Namespace) -> int:
 
 
 def cmd_config(args: argparse.Namespace) -> int:
-    db, _, _ = _open_context(args.data_dir)
+    db, _, _ = _open_context(args.data_dir)[:3]
     try:
         if args.config_action == "show":
             cfg = db.get_settings()
             masked = dict(cfg)
-            for k in ("gemini_api_key", "openai_api_key"):
+            for k in _SECRET_SETTINGS:
                 masked[k] = _mask_key(str(masked.get(k) or ""))
             print(json.dumps(masked, indent=2))
             return 0
@@ -466,9 +491,107 @@ def cmd_config(args: argparse.Namespace) -> int:
             else:
                 val = raw
             db.update_settings({key: val})
-            shown = _mask_key(val) if "api_key" in key else val
+            shown = _mask_key(val) if key in _SECRET_SETTINGS else val
             print(f"Updated {key} = {shown!r}")
             return 0
+        return 1
+    finally:
+        db.close()
+
+
+def cmd_connectors(args: argparse.Namespace) -> int:
+    import time
+
+    db, _, _, oauth = _open_context(args.data_dir)
+    try:
+        cfg = db.get_settings()
+        action = args.conn_action
+
+        if action == "status":
+            g_tok = oauth.store.get("google")
+            m_tok = oauth.store.get("microsoft")
+            payload = {
+                "federated_search_enabled": bool(cfg.get("federated_search_enabled", True)),
+                "google": {
+                    "configured": bool(str(cfg.get("google_client_id") or "").strip()),
+                    "connected": bool(g_tok),
+                    "account": (g_tok or {}).get("account", ""),
+                    "services": {
+                        "gmail": bool(cfg.get("google_enable_gmail", True)),
+                        "gdrive": bool(cfg.get("google_enable_drive", True)),
+                        "gchat": bool(cfg.get("google_enable_chat", True)),
+                    },
+                },
+                "microsoft": {
+                    "configured": bool(str(cfg.get("microsoft_client_id") or "").strip()),
+                    "connected": bool(m_tok),
+                    "account": (m_tok or {}).get("account", ""),
+                    "tenant_id": str(cfg.get("microsoft_tenant_id") or "organizations"),
+                    "services": {
+                        "outlook": bool(cfg.get("microsoft_enable_mail", True)),
+                        "onedrive": bool(cfg.get("microsoft_enable_files", True)),
+                        "teams": bool(cfg.get("microsoft_enable_teams", True)),
+                    },
+                },
+            }
+            print(json.dumps(payload, indent=2))
+            return 0
+
+        provider = args.provider
+        if action == "disconnect":
+            oauth.disconnect(provider)
+            print(f"Disconnected {provider}.")
+            return 0
+
+        if action == "test":
+            ok, msg = (
+                test_google_connection(oauth, cfg)
+                if provider == "google"
+                else test_microsoft_connection(oauth, cfg)
+            )
+            print(msg, file=sys.stdout if ok else sys.stderr)
+            return 0 if ok else 1
+
+        if action == "connect":
+            if provider == "google":
+                st = oauth.start_pkce_flow(
+                    "google",
+                    authorize_url=GOOGLE_AUTH_URL,
+                    token_url=GOOGLE_TOKEN_URL,
+                    client_id=str(cfg.get("google_client_id") or "").strip(),
+                    client_secret=str(cfg.get("google_client_secret") or "").strip(),
+                    scopes=google_scopes(cfg),
+                    extra_auth_params={"access_type": "offline", "prompt": "consent"},
+                    redirect_port=8766,
+                    open_browser=not args.no_browser,
+                    profile_fetcher=fetch_google_profile,
+                )
+            else:
+                st = oauth.start_pkce_flow(
+                    "microsoft",
+                    authorize_url=microsoft_authorize_url(cfg),
+                    token_url=microsoft_token_url(cfg),
+                    client_id=str(cfg.get("microsoft_client_id") or "").strip(),
+                    client_secret=str(cfg.get("microsoft_client_secret") or "").strip(),
+                    scopes=microsoft_scopes(cfg),
+                    extra_auth_params={"prompt": "select_account"},
+                    redirect_port=8767,
+                    open_browser=not args.no_browser,
+                    profile_fetcher=fetch_microsoft_profile,
+                )
+            print(f"Open this URL to sign in:\n{st['auth_url']}\n")
+            print("Waiting for browser callback (up to 180s)…")
+            for _ in range(360):
+                cur = oauth.auth_state(provider)
+                if cur["state"] == "connected":
+                    print(f"Connected as {cur['account']}")
+                    return 0
+                if cur["state"] == "error":
+                    print(f"Sign-in failed: {cur['error']}", file=sys.stderr)
+                    return 1
+                time.sleep(0.5)
+            print("Sign-in timed out.", file=sys.stderr)
+            return 1
         return 1
     finally:
         db.close()
@@ -480,7 +603,7 @@ def cmd_clear(args: argparse.Namespace) -> int:
         if reply not in {"y", "yes"}:
             print("Cancelled.")
             return 0
-    db, _, _ = _open_context(args.data_dir)
+    db, _, _ = _open_context(args.data_dir)[:3]
     try:
         db.clear_index()
         print("Search index cleared.")
@@ -495,15 +618,25 @@ def cmd_clear(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="sift-cli",
-        description="Search local files by natural-language description from the terminal.",
+        description="Search local files, Google Workspace, and Microsoft 365 by description.",
     )
     parser.add_argument("--data-dir", help="Custom directory for SQLite index and thumbnails")
     sub = parser.add_subparsers(dest="command")
 
     # search
-    p_search = sub.add_parser("search", help="Search indexed files by description")
+    p_search = sub.add_parser("search", help="Search indexed files, mail, chat, and cloud drives")
     p_search.add_argument("query", nargs="*", help="Natural-language description")
-    p_search.add_argument("-b", "--bucket", default="all", choices=["all", "text_code", "document", "image", "other"])
+    p_search.add_argument(
+        "-b",
+        "--bucket",
+        default="all",
+        choices=["all", "text_code", "document", "image", "mail", "chat", "other"],
+    )
+    p_search.add_argument(
+        "-S",
+        "--source",
+        help="Comma-separated sources: local,google,microsoft,work,all,gmail,gchat,gdrive,outlook,teams,onedrive",
+    )
     p_search.add_argument("-f", "--folder", help="Filter by folder ID or label")
     p_search.add_argument("-t", "--timeframe", default="any", choices=["any", "today", "week", "month", "quarter", "year"])
     p_search.add_argument("-s", "--sort", default="relevance", choices=["relevance", "recent", "oldest", "name", "size"])
@@ -512,7 +645,7 @@ def build_parser() -> argparse.ArgumentParser:
     cloud_grp.add_argument("--cloud", action="store_true", help="Force optional cloud AI enhancement")
     cloud_grp.add_argument("--no-cloud", action="store_true", help="Force local-only search")
     p_search.add_argument("--json", action="store_true", help="Output JSON")
-    p_search.add_argument("--paths", action="store_true", help="Print only file paths (one per line)")
+    p_search.add_argument("--paths", action="store_true", help="Print only file paths/URLs (one per line)")
     p_search.add_argument("--plain", action="store_true", help="Plain text output without rich tables")
 
     # folders
@@ -551,10 +684,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_desc = sub.add_parser("describe", help="Generate a Cloud AI description for a file ID")
     p_desc.add_argument("file_id", type=int)
 
+    # connectors
+    p_conn = sub.add_parser("connectors", help="Connect Google Workspace & Microsoft 365 work accounts")
+    cn_sub = p_conn.add_subparsers(dest="conn_action", required=True)
+    cn_sub.add_parser("status", help="Show connected work accounts")
+    cn_connect = cn_sub.add_parser("connect", help="Sign in via OAuth 2.0 PKCE browser flow")
+    cn_connect.add_argument("provider", choices=["google", "microsoft"])
+    cn_connect.add_argument("--no-browser", action="store_true", help="Print sign-in URL instead of opening browser")
+    cn_disc = cn_sub.add_parser("disconnect", help="Remove stored OAuth token")
+    cn_disc.add_argument("provider", choices=["google", "microsoft"])
+    cn_test = cn_sub.add_parser("test", help="Verify work account token")
+    cn_test.add_argument("provider", choices=["google", "microsoft"])
+
     # config
     p_cfg = sub.add_parser("config", help="View or update settings")
     c_sub = p_cfg.add_subparsers(dest="config_action", required=True)
-    c_sub.add_parser("show", help="Print current settings (API keys masked)")
+    c_sub.add_parser("show", help="Print current settings (secrets masked)")
     pc_set = c_sub.add_parser("set", help="Set a configuration value")
     pc_set.add_argument("key")
     pc_set.add_argument("value")
@@ -588,6 +733,7 @@ def main(argv: list[str] | None = None) -> int:
         "open": lambda a: cmd_open_or_reveal(a, reveal=False),
         "reveal": lambda a: cmd_open_or_reveal(a, reveal=True),
         "describe": cmd_describe,
+        "connectors": cmd_connectors,
         "config": cmd_config,
         "clear": cmd_clear,
     }

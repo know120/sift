@@ -13,6 +13,7 @@ build/
 
 # Sift local data & secrets
 .env
+tokens.json
 *.db
 *.db-wal
 *.db-shm

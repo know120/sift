@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 from typing import Any
@@ -17,6 +18,9 @@ from .cloud import (
     rerank_results_with_cloud,
 )
 from .config import filter_category
+from .connectors.base import ALL_REMOTE_SOURCES, OAuthManager
+from .connectors.google_workspace import search_google_workspace
+from .connectors.microsoft365 import search_microsoft365
 from .db import Database, blob_to_vec
 from .embeddings import EmbeddingEngine
 
@@ -241,8 +245,42 @@ def _bucket_to_categories(bucket: str | None) -> list[str] | None:
         "document": ["document"],
         "image": ["image"],
         "other": ["media", "archive", "other"],
+        "mail": [],
+        "chat": [],
     }
     return mapping.get(bucket)
+
+
+def _resolve_requested_sources(
+    sources: list[str] | None,
+    settings: dict[str, Any],
+    oauth: OAuthManager | None,
+) -> set[str]:
+    if sources is not None:
+        expanded: set[str] = set()
+        for s in sources:
+            sl = s.strip().lower()
+            if not sl:
+                continue
+            if sl == "all":
+                expanded.add("local")
+                expanded.update(ALL_REMOTE_SOURCES)
+            elif sl == "work":
+                expanded.update(ALL_REMOTE_SOURCES)
+            elif sl == "google":
+                expanded.update({"gmail", "gchat", "gdrive"})
+            elif sl == "microsoft":
+                expanded.update({"outlook", "teams", "onedrive"})
+            else:
+                expanded.add(sl)
+        return expanded
+    out: set[str] = {"local"}
+    if oauth is not None and settings.get("federated_search_enabled", True):
+        if oauth.store.get("google"):
+            out.update({"gmail", "gchat", "gdrive"})
+        if oauth.store.get("microsoft"):
+            out.update({"outlook", "teams", "onedrive"})
+    return out
 
 
 def _cosine(a: np.ndarray, b: np.ndarray) -> float:
@@ -284,6 +322,8 @@ def run_search(
     sort: str = "relevance",
     limit: int = 40,
     use_cloud: bool | None = None,
+    oauth: OAuthManager | None = None,
+    sources: list[str] | None = None,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
     settings = db.get_settings()
@@ -291,6 +331,10 @@ def run_search(
     cloud_active = c_status["enabled"] if use_cloud is None else (use_cloud and c_status["key_configured"])
     cloud_notes: list[str] = []
     engine_used = "Local Hybrid"
+
+    req_sources = _resolve_requested_sources(sources, settings, oauth)
+    want_local = "local" in req_sources
+    want_remote = req_sources & set(ALL_REMOTE_SOURCES)
 
     parsed = parse_natural_query(query)
     extra_keywords = list(parsed["synonyms"])
@@ -311,12 +355,15 @@ def run_search(
     mod_after, mod_before = _timeframe_to_bounds(timeframe)
     categories = _bucket_to_categories(bucket)
 
-    candidates = db.list_files_for_search(
-        folder_id=folder_id,
-        categories=categories,
-        modified_after=mod_after,
-        modified_before=mod_before,
-    )
+    if want_local and categories != []:
+        candidates = db.list_files_for_search(
+            folder_id=folder_id,
+            categories=categories,
+            modified_after=mod_after,
+            modified_before=mod_before,
+        )
+    else:
+        candidates = []
 
     if not query.strip():
         candidates.sort(key=lambda r: r["modified_at"], reverse=True)
@@ -325,6 +372,7 @@ def run_search(
             "query": query,
             "engine": engine_used,
             "cloud_used": False,
+            "sources_used": ["local"] if want_local else [],
             "notes": cloud_notes,
             "total": len(candidates),
             "took_ms": round((time.perf_counter() - t0) * 1000, 1),
@@ -335,6 +383,35 @@ def run_search(
             },
             "results": items,
         }
+
+    # Kick off federated Google Workspace & Microsoft 365 searches concurrently while local runs
+    remote_hits: list[dict[str, Any]] = []
+    remote_future_pool: ThreadPoolExecutor | None = None
+    remote_futures: list[Any] = []
+    if oauth is not None and want_remote:
+        remote_future_pool = ThreadPoolExecutor(max_workers=2)
+        if want_remote & {"gmail", "gdrive", "gchat"}:
+            remote_futures.append(
+                remote_future_pool.submit(
+                    search_google_workspace,
+                    oauth,
+                    settings,
+                    query,
+                    requested_sources=want_remote,
+                    limit=min(limit, 15),
+                )
+            )
+        if want_remote & {"outlook", "onedrive", "teams"}:
+            remote_futures.append(
+                remote_future_pool.submit(
+                    search_microsoft365,
+                    oauth,
+                    settings,
+                    query,
+                    requested_sources=want_remote,
+                    limit=min(limit, 15),
+                )
+            )
 
     # 1. FTS5 BM25 lexical search (primary + expanded keywords)
     fts_primary = db.fts_search(_build_fts_query(parsed["tokens"], []), limit=250)
@@ -497,6 +574,35 @@ def run_search(
         confidence = min(99.0, max(12.0, round((1.0 - math.exp(-raw_score * 2.4)) * 100, 1)))
         scored.append(_serialize_hit(row, confidence, list(dict.fromkeys(reasons))[:4], snippet, _raw=raw_score))
 
+    # Collect concurrent Google Workspace / Microsoft 365 results
+    sources_used: list[str] = ["local"] if want_local and categories != [] else []
+    if remote_futures and remote_future_pool is not None:
+        try:
+            for fut in remote_futures:
+                try:
+                    rhits, rnotes = fut.result(timeout=18.0)
+                    remote_hits.extend(rhits)
+                    cloud_notes.extend(rnotes)
+                except Exception as exc:
+                    cloud_notes.append(f"Workspace search skipped: {exc}")
+        finally:
+            remote_future_pool.shutdown(wait=False)
+
+    for rh in remote_hits:
+        if bucket not in ("", "all") and rh.get("bucket") != bucket:
+            continue
+        if mod_after is not None and rh["modified_at"] < mod_after:
+            continue
+        if mod_before is not None and rh["modified_at"] > mod_before:
+            continue
+        rh["_raw"] = rh["score"] / 100.0
+        scored.append(rh)
+        if rh["source"] not in sources_used:
+            sources_used.append(rh["source"])
+
+    if any(r.get("is_remote") for r in scored):
+        engine_used = f"{engine_used} + Work Cloud"
+
     scored.sort(key=lambda x: x["_raw"], reverse=True)
 
     # Optional cloud reranking on top candidates
@@ -508,12 +614,15 @@ def run_search(
                 cloud_used = True
                 by_id = {item["id"]: item for item in scored}
                 reranked_items: list[dict[str, Any]] = []
-                used_ids: set[int] = set()
+                used_ids: set[Any] = set()
                 for entry in ranked:
-                    try:
-                        rid = int(entry["id"])
-                    except (TypeError, ValueError):
-                        continue
+                    raw_id = entry["id"]
+                    rid: Any = raw_id
+                    if rid not in by_id:
+                        try:
+                            rid = int(raw_id)
+                        except (TypeError, ValueError):
+                            continue
                     if rid not in by_id or rid in used_ids:
                         continue
                     item = by_id[rid]
@@ -526,7 +635,7 @@ def run_search(
                         item["reasons"].insert(0, "Cloud AI")
                     reranked_items.append(item)
                     used_ids.add(rid)
-                # Append remaining local hits after reranked items
+                # Append remaining hits after reranked items
                 for item in scored:
                     if item["id"] not in used_ids:
                         reranked_items.append(item)
@@ -551,6 +660,7 @@ def run_search(
         "query": query,
         "engine": engine_used,
         "cloud_used": cloud_used,
+        "sources_used": sources_used,
         "notes": cloud_notes,
         "total": len(scored),
         "took_ms": round((time.perf_counter() - t0) * 1000, 1),
@@ -573,6 +683,11 @@ def _serialize_hit(
 ) -> dict[str, Any]:
     return {
         "id": row["id"],
+        "source": "local",
+        "source_label": "Local",
+        "is_remote": False,
+        "web_url": "",
+        "sender": "",
         "folder_id": row["folder_id"],
         "folder_label": row.get("folder_label", ""),
         "folder_path": row.get("folder_path", ""),

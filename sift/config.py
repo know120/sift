@@ -90,6 +90,19 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "index_hidden": False,
     "auto_watch": True,
     "ignore_patterns": DEFAULT_IGNORE_PATTERNS,
+    # Federated work account connectors (Google Workspace & Microsoft 365)
+    "federated_search_enabled": True,
+    "google_client_id": "",
+    "google_client_secret": "",
+    "google_enable_gmail": True,
+    "google_enable_drive": True,
+    "google_enable_chat": True,
+    "microsoft_client_id": "",
+    "microsoft_client_secret": "",
+    "microsoft_tenant_id": "organizations",
+    "microsoft_enable_mail": True,
+    "microsoft_enable_files": True,
+    "microsoft_enable_teams": True,
 }
 
 # File extensions categorized for extraction and UI filtering

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import webbrowser
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,24 @@ from sift.cloud import (
     test_cloud_connection,
 )
 from sift.config import get_data_dir
+from sift.connectors import (
+    OAuthManager,
+    TokenStore,
+    test_google_connection,
+    test_microsoft_connection,
+)
+from sift.connectors.google_workspace import (
+    GOOGLE_AUTH_URL,
+    GOOGLE_TOKEN_URL,
+    fetch_google_profile,
+    google_scopes,
+)
+from sift.connectors.microsoft365 import (
+    fetch_microsoft_profile,
+    microsoft_authorize_url,
+    microsoft_scopes,
+    microsoft_token_url,
+)
 from sift.db import Database
 from sift.embeddings import EmbeddingEngine
 from sift.extractors import ocr_available
@@ -88,6 +107,8 @@ def _category_colors(category: str, dark: bool) -> tuple[str, str]:
             "code": ("#1a2e30", "#73c8cc"),
             "text": ("#2b2720", "#d6c39d"),
             "image": ("#312029", "#e4a3c2"),
+            "mail": ("#352315", "#f6b078"),
+            "chat": ("#162f26", "#6ad3ab"),
         }
         return mapping.get(category, ("#24272c", "#a8a69e"))
     mapping = {
@@ -95,6 +116,8 @@ def _category_colors(category: str, dark: bool) -> tuple[str, str]:
         "code": ("#e6f0f0", "#1d5b5e"),
         "text": ("#f1ede4", "#6b593a"),
         "image": ("#f3e8ee", "#7c385a"),
+        "mail": ("#fdf0e6", "#b54708"),
+        "chat": ("#e6f4ee", "#0e6f4d"),
     }
     return mapping.get(category, ("#eeece6", "#5e5b54"))
 
@@ -153,7 +176,10 @@ class ResultRowWidget(QWidget):
             icon_lbl.setPixmap(thumb)
             icon_lbl.setStyleSheet(f"background:{p['subtle']}; border:1px solid {p['border']}; border-radius:6px;")
         else:
-            ext_txt = (item.get("ext") or item.get("category") or "FILE").lstrip(".").upper()[:5] or "FILE"
+            if item.get("is_remote"):
+                ext_txt = "MAIL" if item.get("category") == "mail" else ("CHAT" if item.get("category") == "chat" else "CLOUD")
+            else:
+                ext_txt = (item.get("ext") or item.get("category") or "FILE").lstrip(".").upper()[:5] or "FILE"
             bg, fg = _category_colors(item.get("category", "other"), dark)
             icon_lbl.setText(ext_txt)
             icon_lbl.setStyleSheet(
@@ -338,11 +364,19 @@ class FoldersDialog(QDialog):
 class SettingsDialog(QDialog):
     settings_saved = Signal()
 
-    def __init__(self, parent: QWidget, db: Database, embeddings: EmbeddingEngine, indexer: Indexer) -> None:
+    def __init__(
+        self,
+        parent: QWidget,
+        db: Database,
+        embeddings: EmbeddingEngine,
+        indexer: Indexer,
+        oauth: OAuthManager | None = None,
+    ) -> None:
         super().__init__(parent)
         self.db = db
         self.embeddings = embeddings
         self.indexer = indexer
+        self.oauth = oauth
         self.raw = db.get_settings()
 
         self.setWindowTitle("Search & AI Settings — Sift")
@@ -428,6 +462,62 @@ class SettingsDialog(QDialog):
         cl.addRow(self.chk_cloud_caption)
         layout.addWidget(cloud_grp)
 
+        # Connected work accounts (Google Workspace & Microsoft 365)
+        work_grp = QGroupBox("Connected Work Accounts (Mail, Chat && Cloud Files)")
+        wl = QFormLayout(work_grp)
+        self.chk_federated = QCheckBox("Include connected Google Workspace && Microsoft 365 in search")
+        self.chk_federated.setChecked(bool(self.raw.get("federated_search_enabled", True)))
+        wl.addRow(self.chk_federated)
+
+        self.txt_g_cid = QLineEdit(str(self.raw.get("google_client_id") or ""))
+        self.txt_g_cid.setPlaceholderText("xxxx.apps.googleusercontent.com")
+        self.txt_g_sec = QLineEdit()
+        self.txt_g_sec.setEchoMode(QLineEdit.EchoMode.Password)
+        g_sec_raw = str(self.raw.get("google_client_secret") or "")
+        self.txt_g_sec.setText(f"••••{g_sec_raw[-4:]}" if len(g_sec_raw) >= 4 else "")
+        wl.addRow("Google Client ID:", self.txt_g_cid)
+        wl.addRow("Google Secret (opt):", self.txt_g_sec)
+        g_svcs = QHBoxLayout()
+        self.chk_g_gmail = QCheckBox("Gmail")
+        self.chk_g_gmail.setChecked(bool(self.raw.get("google_enable_gmail", True)))
+        self.chk_g_drive = QCheckBox("Drive")
+        self.chk_g_drive.setChecked(bool(self.raw.get("google_enable_drive", True)))
+        self.chk_g_chat = QCheckBox("Chat")
+        self.chk_g_chat.setChecked(bool(self.raw.get("google_enable_chat", True)))
+        g_btn_conn = QPushButton("Sign in")
+        g_btn_conn.clicked.connect(lambda: self._connect_work("google"))
+        g_btn_disc = QPushButton("Disconnect")
+        g_btn_disc.clicked.connect(lambda: self._disconnect_work("google"))
+        for w in (self.chk_g_gmail, self.chk_g_drive, self.chk_g_chat, g_btn_conn, g_btn_disc):
+            g_svcs.addWidget(w)
+        wl.addRow("Google services:", g_svcs)
+
+        self.txt_m_cid = QLineEdit(str(self.raw.get("microsoft_client_id") or ""))
+        self.txt_m_cid.setPlaceholderText("Entra App (Client) ID")
+        self.txt_m_tid = QLineEdit(str(self.raw.get("microsoft_tenant_id") or "organizations"))
+        self.txt_m_sec = QLineEdit()
+        self.txt_m_sec.setEchoMode(QLineEdit.EchoMode.Password)
+        m_sec_raw = str(self.raw.get("microsoft_client_secret") or "")
+        self.txt_m_sec.setText(f"••••{m_sec_raw[-4:]}" if len(m_sec_raw) >= 4 else "")
+        wl.addRow("M365 Client ID:", self.txt_m_cid)
+        wl.addRow("M365 Tenant ID:", self.txt_m_tid)
+        wl.addRow("M365 Secret (opt):", self.txt_m_sec)
+        m_svcs = QHBoxLayout()
+        self.chk_m_mail = QCheckBox("Outlook")
+        self.chk_m_mail.setChecked(bool(self.raw.get("microsoft_enable_mail", True)))
+        self.chk_m_files = QCheckBox("OneDrive")
+        self.chk_m_files.setChecked(bool(self.raw.get("microsoft_enable_files", True)))
+        self.chk_m_teams = QCheckBox("Teams")
+        self.chk_m_teams.setChecked(bool(self.raw.get("microsoft_enable_teams", True)))
+        m_btn_conn = QPushButton("Sign in")
+        m_btn_conn.clicked.connect(lambda: self._connect_work("microsoft"))
+        m_btn_disc = QPushButton("Disconnect")
+        m_btn_disc.clicked.connect(lambda: self._disconnect_work("microsoft"))
+        for w in (self.chk_m_mail, self.chk_m_files, self.chk_m_teams, m_btn_conn, m_btn_disc):
+            m_svcs.addWidget(w)
+        wl.addRow("M365 services:", m_svcs)
+        layout.addWidget(work_grp)
+
         # Indexing behavior
         idx_grp = QGroupBox("Indexing")
         il = QFormLayout(idx_grp)
@@ -495,7 +585,23 @@ class SettingsDialog(QDialog):
             "auto_watch": self.chk_watch.isChecked(),
             "index_hidden": self.chk_hidden.isChecked(),
             "ignore_patterns": [x.strip() for x in self.txt_ignore.text().split(",") if x.strip()],
+            "federated_search_enabled": self.chk_federated.isChecked(),
+            "google_client_id": self.txt_g_cid.text().strip(),
+            "google_enable_gmail": self.chk_g_gmail.isChecked(),
+            "google_enable_drive": self.chk_g_drive.isChecked(),
+            "google_enable_chat": self.chk_g_chat.isChecked(),
+            "microsoft_client_id": self.txt_m_cid.text().strip(),
+            "microsoft_tenant_id": self.txt_m_tid.text().strip() or "organizations",
+            "microsoft_enable_mail": self.chk_m_mail.isChecked(),
+            "microsoft_enable_files": self.chk_m_files.isChecked(),
+            "microsoft_enable_teams": self.chk_m_teams.isChecked(),
         }
+        g_sec = self.txt_g_sec.text().strip()
+        if g_sec and not g_sec.startswith("••••"):
+            updates["google_client_secret"] = g_sec
+        m_sec = self.txt_m_sec.text().strip()
+        if m_sec and not m_sec.startswith("••••"):
+            updates["microsoft_client_secret"] = m_sec
         key_val = self.txt_cloud_key.text().strip()
         if prov == "gemini":
             updates["gemini_model"] = self.txt_cloud_model.text().strip() or "gemini-2.5-flash"
@@ -506,6 +612,50 @@ class SettingsDialog(QDialog):
             if key_val and not key_val.startswith("••••"):
                 updates["openai_api_key"] = key_val
         return updates
+
+    def _connect_work(self, provider: str) -> None:
+        if self.oauth is None:
+            return
+        cfg = self.db.update_settings(self._collect_updates())
+        try:
+            if provider == "google":
+                self.oauth.start_pkce_flow(
+                    "google",
+                    authorize_url=GOOGLE_AUTH_URL,
+                    token_url=GOOGLE_TOKEN_URL,
+                    client_id=str(cfg.get("google_client_id") or "").strip(),
+                    client_secret=str(cfg.get("google_client_secret") or "").strip(),
+                    scopes=google_scopes(cfg),
+                    extra_auth_params={"access_type": "offline", "prompt": "consent"},
+                    redirect_port=8766,
+                    open_browser=True,
+                    profile_fetcher=fetch_google_profile,
+                )
+            else:
+                self.oauth.start_pkce_flow(
+                    "microsoft",
+                    authorize_url=microsoft_authorize_url(cfg),
+                    token_url=microsoft_token_url(cfg),
+                    client_id=str(cfg.get("microsoft_client_id") or "").strip(),
+                    client_secret=str(cfg.get("microsoft_client_secret") or "").strip(),
+                    scopes=microsoft_scopes(cfg),
+                    extra_auth_params={"prompt": "select_account"},
+                    redirect_port=8767,
+                    open_browser=True,
+                    profile_fetcher=fetch_microsoft_profile,
+                )
+            QMessageBox.information(
+                self,
+                "Sign in started",
+                f"Complete {provider.title()} sign-in in your browser window, then click Save.",
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Sign in error", str(exc))
+
+    def _disconnect_work(self, provider: str) -> None:
+        if self.oauth is not None:
+            self.oauth.disconnect(provider)
+            QMessageBox.information(self, "Disconnected", f"Disconnected {provider.title()} account.")
 
     def _test_cloud(self) -> None:
         cfg = self.db.update_settings(self._collect_updates())
@@ -550,6 +700,7 @@ class SiftDesktopWindow(QMainWindow):
             clip_model_name=str(cfg.get("clip_model", "clip-ViT-B-32")),
         )
         self.indexer = Indexer(db=self.db, embeddings=self.embeddings)
+        self.oauth = OAuthManager(store=TokenStore(self.db.db_path.parent / "tokens.json"))
         if start_watcher:
             self.indexer.start_background_services()
 
@@ -557,6 +708,7 @@ class SiftDesktopWindow(QMainWindow):
         self.current_bucket = "all"
         self.results: list[dict[str, Any]] = []
         self.active_file_id: int | None = None
+        self.active_remote_item: dict[str, Any] | None = None
         self._was_indexing = False
         self._describe_worker: DescribeWorker | None = None
 
@@ -684,6 +836,8 @@ class SiftDesktopWindow(QMainWindow):
             ("text_code", "Text && Code"),
             ("document", "Documents"),
             ("image", "Images"),
+            ("mail", "Mail"),
+            ("chat", "Chat"),
             ("other", "Other"),
         ]:
             b = QPushButton(title)
@@ -695,6 +849,19 @@ class SiftDesktopWindow(QMainWindow):
             bb_layout.addWidget(b)
         filters.addWidget(bucket_bar)
         filters.addStretch(1)
+
+        self.cmb_source = QComboBox()
+        for label, val in [
+            ("All sources", ""),
+            ("Local only", "local"),
+            ("Google Workspace", "google"),
+            ("Microsoft 365", "microsoft"),
+            ("Mail (Gmail & Outlook)", "gmail,outlook"),
+            ("Chat (GChat & Teams)", "gchat,teams"),
+        ]:
+            self.cmb_source.addItem(label, val)
+        self.cmb_source.currentIndexChanged.connect(self.run_search_now)
+        filters.addWidget(self.cmb_source)
 
         self.cmb_folder = QComboBox()
         self.cmb_folder.currentIndexChanged.connect(self.run_search_now)
@@ -956,6 +1123,8 @@ class SiftDesktopWindow(QMainWindow):
         folder_id = self.cmb_folder.currentData()
         timeframe = self.cmb_timeframe.currentData() or "any"
         sort = self.cmb_sort.currentData() or "relevance"
+        src_val = str(self.cmb_source.currentData() or "").strip()
+        sources = [s.strip() for s in src_val.split(",") if s.strip()] if src_val else None
 
         res = run_search(
             self.db,
@@ -966,6 +1135,8 @@ class SiftDesktopWindow(QMainWindow):
             timeframe=timeframe,
             sort=sort,
             limit=50,
+            oauth=self.oauth,
+            sources=sources,
         )
         self.results = res["results"]
         stats = self.db.get_stats()
@@ -990,18 +1161,50 @@ class SiftDesktopWindow(QMainWindow):
             row_widget = ResultRowWidget(item, dark=dark)
             li = QListWidgetItem(self.results_list)
             li.setSizeHint(row_widget.sizeHint().expandedTo(QSize(0, 104)))
-            li.setData(Qt.ItemDataRole.UserRole, int(item["id"]))
+            li.setData(Qt.ItemDataRole.UserRole, item["id"])
             self.results_list.addItem(li)
             self.results_list.setItemWidget(li, row_widget)
 
     def _on_result_selected(self, row: int) -> None:
         if row < 0 or row >= len(self.results):
             return
-        fid = int(self.results[row]["id"])
-        self._show_preview(fid)
+        item = self.results[row]
+        if item.get("is_remote"):
+            self._show_remote_preview(item)
+        else:
+            self._show_preview(int(item["id"]))
+
+    def _show_remote_preview(self, item: dict[str, Any]) -> None:
+        self.active_file_id = None
+        self.active_remote_item = item
+        self.pv_cat.setText(f"{item.get('source_label', item['source'])} · {item['category']}".upper())
+        self.pv_title.setText(item["name"])
+        self.pv_path.setText(item.get("web_url") or item.get("path", ""))
+        self.pv_image.setVisible(False)
+        self.pv_palette_row.setVisible(False)
+        self.pv_content_head.setVisible(False)
+        self.pv_code.setVisible(False)
+        self.pv_desc.setText(item.get("snippet") or item.get("summary") or "No preview available.")
+        lines = [
+            f"Source: {item.get('source_label', item['source'])}",
+            f"Type: {item.get('category', '')}",
+            f"Modified: {_fmt_date(item.get('modified_at'))}",
+        ]
+        if item.get("sender"):
+            lines.append(f"From / Owner: {item['sender']}")
+        if item.get("size"):
+            lines.append(f"Size: {human_size(int(item['size']))}")
+        self.pv_details.setText("\n".join(lines))
+        self.btn_open.setText("Open in browser")
+        self.btn_open.setEnabled(bool(item.get("web_url")))
+        self.btn_copy.setEnabled(True)
+        for b in (self.btn_reveal, self.btn_reindex, self.btn_ai_desc):
+            b.setEnabled(False)
 
     def _clear_preview(self) -> None:
         self.active_file_id = None
+        self.active_remote_item = None
+        self.btn_open.setText("Open file")
         self.pv_cat.setText("EMPTY")
         self.pv_title.setText("No matching files")
         self.pv_path.setText("")
@@ -1019,6 +1222,8 @@ class SiftDesktopWindow(QMainWindow):
         if not record:
             return
         self.active_file_id = file_id
+        self.active_remote_item = None
+        self.btn_open.setText("Open file")
         self.pv_cat.setText(f"{record['category']} {record.get('ext', '')}".strip().upper())
         self.pv_title.setText(record["name"])
         self.pv_path.setText(record["path"])
@@ -1076,6 +1281,9 @@ class SiftDesktopWindow(QMainWindow):
         self.pv_details.setText("\n".join(lines))
 
     def _open_active_file(self) -> None:
+        if self.active_remote_item and self.active_remote_item.get("web_url"):
+            webbrowser.open(str(self.active_remote_item["web_url"]))
+            return
         if self.active_file_id is None:
             return
         rec = self.db.get_file(self.active_file_id)
@@ -1094,6 +1302,11 @@ class SiftDesktopWindow(QMainWindow):
                 QMessageBox.warning(self, "Show in folder", msg)
 
     def _copy_active_path(self) -> None:
+        if self.active_remote_item:
+            target = self.active_remote_item.get("web_url") or self.active_remote_item.get("path", "")
+            QGuiApplication.clipboard().setText(str(target))
+            self.statusBar().showMessage("Copied link to clipboard.", 2500)
+            return
         if self.active_file_id is None:
             return
         rec = self.db.get_file(self.active_file_id)
@@ -1153,7 +1366,7 @@ class SiftDesktopWindow(QMainWindow):
         self.run_search_now()
 
     def _open_settings(self) -> None:
-        dlg = SettingsDialog(self, self.db, self.embeddings, self.indexer)
+        dlg = SettingsDialog(self, self.db, self.embeddings, self.indexer, oauth=self.oauth)
         dlg.setStyleSheet(self.styleSheet())
         dlg.settings_saved.connect(self._on_folders_changed)
         dlg.exec()

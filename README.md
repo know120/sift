@@ -21,6 +21,8 @@
 
 All three read and write the same local SQLite/FTS5 index — index once, search from whichever interface you prefer. See [`desktop/README.md`](desktop/README.md) and [`cli/README.md`](cli/README.md) for full details.
 
+> **Work Account Search (Branch `feat/workspace-cloud-search`)**: Connect **Google Workspace** (Gmail, Drive, Google Chat) and **Microsoft 365** (Outlook Mail, OneDrive/SharePoint, Teams Chat) for live federated search — see [`docs/WORKSPACE_SETUP.md`](docs/WORKSPACE_SETUP.md).
+
 ---
 
 ## Screenshots

@@ -3,18 +3,21 @@
 const state = {
   query: "",
   bucket: "all",
+  sources: "",
   folderId: "",
   timeframe: "any",
   sort: "relevance",
   results: [],
   selectedIndex: -1,
   activeFileId: null,
+  activeRemoteItem: null,
   status: null,
   folders: [],
   settings: null,
   fsPath: null,
   fsParent: null,
   searchTimer: null,
+  authPollTimer: null,
   wasIndexing: false,
 };
 
@@ -292,6 +295,7 @@ async function executeSearch() {
     limit: "50",
   });
   if (state.folderId) params.set("folder_id", state.folderId);
+  if (state.sources) params.set("sources", state.sources);
 
   $("results-summary-text").textContent = "Searching…";
   try {
@@ -328,10 +332,16 @@ function renderResults(data) {
     card.tabIndex = 0;
     card.dataset.index = String(idx);
 
-    const extLabel = (item.ext || item.category || "file").replace(".", "").slice(0, 5) || "file";
+    const extLabel = item.is_remote
+      ? (item.category === "mail" ? "MAIL" : item.category === "chat" ? "CHAT" : "CLOUD")
+      : (item.ext || item.category || "file").replace(".", "").slice(0, 5) || "file";
     const visual = item.has_thumbnail
       ? `<img class="result-thumb" src="/api/files/${item.id}/thumbnail?size=240" alt="" loading="lazy" />`
       : `<div class="result-icon cat-${escapeHtml(item.category)}">${escapeHtml(extLabel)}</div>`;
+
+    const sourcePill = item.is_remote
+      ? `<span class="source-pill">${escapeHtml(item.source_label || item.source)}</span>`
+      : "";
 
     const reasonsHtml = (item.reasons || [])
       .map((r) => `<span class="reason-tag${r === "Cloud AI" ? " cloud" : ""}">${escapeHtml(r)}</span>`)
@@ -345,21 +355,25 @@ function renderResults(data) {
       ? `<p class="result-snippet">${highlightTerms(item.snippet, data.query)}</p>`
       : "";
 
+    const subLine = item.is_remote
+      ? `${escapeHtml(item.source_label || "")}${item.sender ? " · " + escapeHtml(item.sender) : ""}`
+      : `${escapeHtml(item.folder_label)} · ${escapeHtml(item.metadata?.relative_path || item.path)}`;
+
     const pct = Math.round(item.score || 0);
 
     card.innerHTML = `
       ${visual}
       <div class="result-body">
         <div class="result-title-line">
+          ${sourcePill}
           <span class="result-name">${highlightTerms(item.name, data.query)}</span>
         </div>
-        <div class="result-path" title="${escapeHtml(item.path)}">${escapeHtml(item.folder_label)} · ${escapeHtml(item.metadata?.relative_path || item.path)}</div>
+        <div class="result-path" title="${escapeHtml(item.path)}">${subLine}</div>
         ${snippetHtml}
         ${noteHtml}
         <div class="result-footer">
           ${reasonsHtml}
-          <span>${formatBytes(item.size)}</span>
-          <span>·</span>
+          ${item.size ? `<span>${formatBytes(item.size)}</span><span>·</span>` : ""}
           <span>${formatDate(item.modified_at)}</span>
         </div>
       </div>
@@ -369,9 +383,9 @@ function renderResults(data) {
       </div>
     `;
 
-    card.addEventListener("click", () => openPreview(item.id));
+    card.addEventListener("click", () => (item.is_remote ? openRemotePreview(item) : openPreview(item.id)));
     card.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") openPreview(item.id);
+      if (e.key === "Enter") item.is_remote ? openRemotePreview(item) : openPreview(item.id);
     });
     list.appendChild(card);
   });
@@ -388,8 +402,42 @@ function updateSelectedResult() {
 
 // ── File Preview Drawer ────────────────────────────────────────────────────
 
+function openRemotePreview(item) {
+  state.activeFileId = null;
+  state.activeRemoteItem = item;
+  $("preview-backdrop").hidden = false;
+  $("preview-drawer").hidden = false;
+  $("preview-cat-badge").textContent = `${item.source_label || item.source} · ${item.category}`;
+  $("preview-filename").textContent = item.name;
+  $("preview-path").textContent = item.web_url || item.path;
+  $("preview-image-box").hidden = true;
+  $("preview-content-block").hidden = true;
+  $("preview-open-btn").textContent = "Open in browser";
+  $("preview-reveal-btn").hidden = true;
+  $("preview-reindex-btn").hidden = true;
+  $("preview-describe-ai-btn").hidden = true;
+  $("preview-description-text").textContent = item.snippet || item.summary || "No preview text available.";
+
+  const metaEntries = [
+    ["Source", item.source_label || item.source],
+    ["Type", item.category],
+    ["Modified", formatDate(item.modified_at)],
+  ];
+  if (item.sender) metaEntries.push(["From / Owner", item.sender]);
+  if (item.size) metaEntries.push(["Size", formatBytes(item.size)]);
+  if (item.metadata?.relative_path) metaEntries.push(["Location", item.metadata.relative_path]);
+  $("preview-meta-grid").innerHTML = metaEntries
+    .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`)
+    .join("");
+}
+
 async function openPreview(fileId) {
   state.activeFileId = fileId;
+  state.activeRemoteItem = null;
+  $("preview-open-btn").textContent = "Open file";
+  $("preview-reveal-btn").hidden = false;
+  $("preview-reindex-btn").hidden = false;
+  $("preview-describe-ai-btn").hidden = false;
   $("preview-backdrop").hidden = false;
   $("preview-drawer").hidden = false;
   $("preview-filename").textContent = "Loading…";
@@ -631,6 +679,22 @@ async function openSettingsModal() {
     $("set-index-hidden").checked = Boolean(s.index_hidden);
     $("set-ignore-patterns").value = (s.ignore_patterns || []).join(", ");
 
+    // Connected work accounts
+    $("set-federated-enabled").checked = s.federated_search_enabled !== false;
+    $("set-google-client-id").value = s.google_client_id || "";
+    $("set-google-client-secret").value = s.google_client_secret || "";
+    $("set-google-gmail").checked = s.google_enable_gmail !== false;
+    $("set-google-drive").checked = s.google_enable_drive !== false;
+    $("set-google-chat").checked = s.google_enable_chat !== false;
+
+    $("set-ms-client-id").value = s.microsoft_client_id || "";
+    $("set-ms-tenant-id").value = s.microsoft_tenant_id || "organizations";
+    $("set-ms-client-secret").value = s.microsoft_client_secret || "";
+    $("set-ms-mail").checked = s.microsoft_enable_mail !== false;
+    $("set-ms-files").checked = s.microsoft_enable_files !== false;
+    $("set-ms-teams").checked = s.microsoft_enable_teams !== false;
+    renderConnectorsState(data.connectors);
+
     // Local AI panel
     let embMsg = "";
     if (emb.has_sentence_transformers) {
@@ -644,6 +708,85 @@ async function openSettingsModal() {
     $("local-ai-status-panel").innerHTML = embMsg;
 
     renderCloudKeyHint(cloud);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+function renderConnectorsState(connectors) {
+  if (!connectors) return;
+  for (const prov of ["google", "microsoft"]) {
+    const info = connectors[prov];
+    if (!info) continue;
+    const statusEl = $(`${prov}-conn-status`);
+    const connBtn = $(`${prov}-connect-btn`);
+    const discBtn = $(`${prov}-disconnect-btn`);
+    if (info.connected) {
+      const who = info.account || info.display_name || "Connected";
+      statusEl.textContent = `Connected as ${who}`;
+      connBtn.textContent = "Reconnect";
+      discBtn.hidden = false;
+    } else if (info.auth && info.auth.state === "pending") {
+      statusEl.textContent = "Waiting for browser sign-in…";
+      connBtn.textContent = "Pending…";
+      discBtn.hidden = true;
+    } else if (info.auth && info.auth.state === "error") {
+      statusEl.textContent = `Error: ${info.auth.error}`;
+      connBtn.textContent = "Sign in";
+      discBtn.hidden = true;
+    } else {
+      statusEl.textContent = info.configured ? "Ready to sign in" : "Add Client ID to connect";
+      connBtn.textContent = "Sign in";
+      discBtn.hidden = true;
+    }
+  }
+}
+
+function collectConnectorPayload() {
+  const payload = {
+    federated_search_enabled: $("set-federated-enabled").checked,
+    google_client_id: $("set-google-client-id").value.trim(),
+    google_enable_gmail: $("set-google-gmail").checked,
+    google_enable_drive: $("set-google-drive").checked,
+    google_enable_chat: $("set-google-chat").checked,
+    microsoft_client_id: $("set-ms-client-id").value.trim(),
+    microsoft_tenant_id: $("set-ms-tenant-id").value.trim() || "organizations",
+    microsoft_enable_mail: $("set-ms-mail").checked,
+    microsoft_enable_files: $("set-ms-files").checked,
+    microsoft_enable_teams: $("set-ms-teams").checked,
+  };
+  const gSec = $("set-google-client-secret").value.trim();
+  if (gSec && !gSec.startsWith("••••")) payload.google_client_secret = gSec;
+  const mSec = $("set-ms-client-secret").value.trim();
+  if (mSec && !mSec.startsWith("••••")) payload.microsoft_client_secret = mSec;
+  return payload;
+}
+
+async function startConnectorAuth(provider) {
+  try {
+    await api("/api/settings", { method: "PUT", body: JSON.stringify(collectConnectorPayload()) });
+    const res = await api(`/api/connectors/${provider}/connect`, { method: "POST" });
+    showToast(`Opened ${provider === "google" ? "Google" : "Microsoft"} sign-in in your browser`);
+    clearInterval(state.authPollTimer);
+    state.authPollTimer = setInterval(async () => {
+      try {
+        const st = await api(`/api/connectors/${provider}/auth-state`);
+        renderConnectorsState(st.connectors);
+        if (st.auth.state === "connected") {
+          clearInterval(state.authPollTimer);
+          showToast(`Connected ${st.auth.account || provider}`);
+          await refreshStatusAndFolders();
+        } else if (st.auth.state === "error" || st.auth.state === "idle") {
+          clearInterval(state.authPollTimer);
+          if (st.auth.error) showToast(st.auth.error, true);
+        }
+      } catch {
+        clearInterval(state.authPollTimer);
+      }
+    }, 1500);
+    if (res.auth && res.auth.state === "pending") {
+      $(`${provider}-conn-status`).textContent = "Waiting for browser sign-in…";
+    }
   } catch (err) {
     showToast(err.message, true);
   }
@@ -677,6 +820,7 @@ function renderCloudKeyHint(cloud) {
 }
 
 function closeSettingsModal() {
+  clearInterval(state.authPollTimer);
   $("settings-modal-backdrop").hidden = true;
 }
 
@@ -698,6 +842,7 @@ async function saveSettings() {
       .split(",")
       .map((x) => x.trim())
       .filter(Boolean),
+    ...collectConnectorPayload(),
   };
 
   if (prov === "gemini") {
@@ -775,6 +920,10 @@ function bindEvents() {
     });
   });
 
+  $("filter-source").addEventListener("change", (e) => {
+    state.sources = e.target.value;
+    executeSearch();
+  });
   $("filter-folder").addEventListener("change", (e) => {
     state.folderId = e.target.value;
     executeSearch();
@@ -789,9 +938,11 @@ function bindEvents() {
   });
   $("clear-filters-btn").addEventListener("click", () => {
     state.bucket = "all";
+    state.sources = "";
     state.folderId = "";
     state.timeframe = "any";
     state.sort = "relevance";
+    $("filter-source").value = "";
     $("filter-folder").value = "";
     $("filter-timeframe").value = "any";
     $("filter-sort").value = "relevance";
@@ -862,6 +1013,28 @@ function bindEvents() {
       showToast(err.message, true);
     }
   });
+  for (const prov of ["google", "microsoft"]) {
+    $(`${prov}-connect-btn`).addEventListener("click", () => startConnectorAuth(prov));
+    $(`${prov}-test-btn`).addEventListener("click", async () => {
+      try {
+        await api("/api/settings", { method: "PUT", body: JSON.stringify(collectConnectorPayload()) });
+        const res = await api(`/api/connectors/${prov}/test`, { method: "POST" });
+        showToast(res.message, !res.ok);
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+    $(`${prov}-disconnect-btn`).addEventListener("click", async () => {
+      try {
+        const res = await api(`/api/connectors/${prov}/disconnect`, { method: "POST" });
+        renderConnectorsState(res.connectors);
+        showToast(`Disconnected ${prov === "google" ? "Google Workspace" : "Microsoft 365"}`);
+        await refreshStatusAndFolders();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  }
   $("clear-index-btn").addEventListener("click", async () => {
     if (!confirm("Clear the entire local search index? Your folders will stay listed and your files will NOT be touched.")) return;
     try {
@@ -878,6 +1051,10 @@ function bindEvents() {
   $("preview-close-btn").addEventListener("click", closePreview);
   $("preview-backdrop").addEventListener("click", closePreview);
   $("preview-open-btn").addEventListener("click", async () => {
+    if (state.activeRemoteItem && state.activeRemoteItem.web_url) {
+      window.open(state.activeRemoteItem.web_url, "_blank", "noopener,noreferrer");
+      return;
+    }
     if (!state.activeFileId) return;
     const res = await api(`/api/files/${state.activeFileId}/open`, { method: "POST" });
     showToast(res.message, !res.ok);

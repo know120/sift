@@ -128,15 +128,25 @@
 
         <!-- Filters Row (visible in results mode) -->
         <div class="filters-bar" id="filters-bar" hidden>
-          <div class="bucket-tabs" role="tablist" aria-label="Filter by file type">
+          <div class="bucket-tabs" role="tablist" aria-label="Filter by type">
             <button type="button" class="bucket-tab active" data-bucket="all" role="tab" aria-selected="true">All</button>
             <button type="button" class="bucket-tab" data-bucket="text_code" role="tab" aria-selected="false">Text &amp; Code</button>
             <button type="button" class="bucket-tab" data-bucket="document" role="tab" aria-selected="false">Documents</button>
             <button type="button" class="bucket-tab" data-bucket="image" role="tab" aria-selected="false">Images</button>
+            <button type="button" class="bucket-tab" data-bucket="mail" role="tab" aria-selected="false">Mail</button>
+            <button type="button" class="bucket-tab" data-bucket="chat" role="tab" aria-selected="false">Chat</button>
             <button type="button" class="bucket-tab" data-bucket="other" role="tab" aria-selected="false">Other</button>
           </div>
 
           <div class="filter-selects">
+            <select id="filter-source" aria-label="Filter by source" class="compact-select">
+              <option value="">All sources</option>
+              <option value="local">Local only</option>
+              <option value="google">Google Workspace</option>
+              <option value="microsoft">Microsoft 365</option>
+              <option value="gmail,outlook">Mail (Gmail &amp; Outlook)</option>
+              <option value="gchat,teams">Chat (GChat &amp; Teams)</option>
+            </select>
             <select id="filter-folder" aria-label="Filter by folder" class="compact-select">
               <option value="">All folders</option>
             </select>
@@ -385,6 +395,80 @@
               <input type="checkbox" id="set-cloud-caption" />
               <span>Auto-caption new images with Cloud Vision during indexing</span>
             </label>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <h3>Connected work accounts (Mail, Chat &amp; Cloud Files)</h3>
+          <div class="field-row">
+            <label class="checkbox-label">
+              <input type="checkbox" id="set-federated-enabled" />
+              <span>Include connected Google Workspace &amp; Microsoft 365 accounts in searches</span>
+            </label>
+          </div>
+
+          <div class="connector-card">
+            <div class="connector-head">
+              <div>
+                <strong>Google Workspace</strong>
+                <div class="field-hint" id="google-conn-status">Not connected</div>
+              </div>
+              <div class="connector-btns">
+                <button type="button" class="secondary-btn sm" id="google-test-btn">Test</button>
+                <button type="button" class="primary-btn sm" id="google-connect-btn">Sign in</button>
+                <button type="button" class="text-btn danger" id="google-disconnect-btn" hidden>Disconnect</button>
+              </div>
+            </div>
+            <div class="field-row two-col">
+              <div>
+                <label class="field-label" for="set-google-client-id">OAuth Client ID</label>
+                <input type="text" id="set-google-client-id" class="text-input" placeholder="xxxx.apps.googleusercontent.com" />
+              </div>
+              <div>
+                <label class="field-label" for="set-google-client-secret">Client Secret <span class="muted">(optional)</span></label>
+                <input type="password" id="set-google-client-secret" class="text-input" placeholder="Optional for Desktop apps" autocomplete="off" />
+              </div>
+            </div>
+            <div class="connector-services">
+              <label class="checkbox-label"><input type="checkbox" id="set-google-gmail" /><span>Gmail</span></label>
+              <label class="checkbox-label"><input type="checkbox" id="set-google-drive" /><span>Google Drive</span></label>
+              <label class="checkbox-label"><input type="checkbox" id="set-google-chat" /><span>Google Chat</span></label>
+              <span class="muted small">Redirect URI: <code>http://127.0.0.1:8766/callback</code></span>
+            </div>
+          </div>
+
+          <div class="connector-card">
+            <div class="connector-head">
+              <div>
+                <strong>Microsoft 365 (Work / School)</strong>
+                <div class="field-hint" id="microsoft-conn-status">Not connected</div>
+              </div>
+              <div class="connector-btns">
+                <button type="button" class="secondary-btn sm" id="microsoft-test-btn">Test</button>
+                <button type="button" class="primary-btn sm" id="microsoft-connect-btn">Sign in</button>
+                <button type="button" class="text-btn danger" id="microsoft-disconnect-btn" hidden>Disconnect</button>
+              </div>
+            </div>
+            <div class="field-row two-col">
+              <div>
+                <label class="field-label" for="set-ms-client-id">Entra App (Client) ID</label>
+                <input type="text" id="set-ms-client-id" class="text-input" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
+              </div>
+              <div>
+                <label class="field-label" for="set-ms-tenant-id">Tenant ID</label>
+                <input type="text" id="set-ms-tenant-id" class="text-input" placeholder="organizations" />
+              </div>
+            </div>
+            <div class="field-row">
+              <label class="field-label" for="set-ms-client-secret">Client Secret <span class="muted">(optional — leave blank for public PKCE app)</span></label>
+              <input type="password" id="set-ms-client-secret" class="text-input" placeholder="Optional" autocomplete="off" />
+            </div>
+            <div class="connector-services">
+              <label class="checkbox-label"><input type="checkbox" id="set-ms-mail" /><span>Outlook Mail</span></label>
+              <label class="checkbox-label"><input type="checkbox" id="set-ms-files" /><span>OneDrive / SharePoint</span></label>
+              <label class="checkbox-label"><input type="checkbox" id="set-ms-teams" /><span>Teams Chat</span></label>
+              <span class="muted small">Redirect URI: <code>http://127.0.0.1:8767/callback</code></span>
+            </div>
           </div>
         </div>
 

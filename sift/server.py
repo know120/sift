@@ -21,6 +21,24 @@ from .cloud import (
     test_cloud_connection,
 )
 from .config import get_data_dir, get_thumb_dir
+from .connectors import (
+    OAuthManager,
+    TokenStore,
+    test_google_connection,
+    test_microsoft_connection,
+)
+from .connectors.google_workspace import (
+    GOOGLE_AUTH_URL,
+    GOOGLE_TOKEN_URL,
+    fetch_google_profile,
+    google_scopes,
+)
+from .connectors.microsoft365 import (
+    fetch_microsoft_profile,
+    microsoft_authorize_url,
+    microsoft_scopes,
+    microsoft_token_url,
+)
 from .db import Database
 from .embeddings import EmbeddingEngine
 from .extractors import ocr_available
@@ -67,15 +85,63 @@ class SettingsUpdateRequest(BaseModel):
     index_hidden: bool | None = None
     auto_watch: bool | None = None
     ignore_patterns: list[str] | None = None
+    federated_search_enabled: bool | None = None
+    google_client_id: str | None = None
+    google_client_secret: str | None = None
+    google_enable_gmail: bool | None = None
+    google_enable_drive: bool | None = None
+    google_enable_chat: bool | None = None
+    microsoft_client_id: str | None = None
+    microsoft_client_secret: str | None = None
+    microsoft_tenant_id: str | None = None
+    microsoft_enable_mail: bool | None = None
+    microsoft_enable_files: bool | None = None
+    microsoft_enable_teams: bool | None = None
+
+
+_SECRET_KEYS = ("gemini_api_key", "openai_api_key", "google_client_secret", "microsoft_client_secret")
 
 
 def _mask_settings(settings: dict[str, Any]) -> dict[str, Any]:
     out = dict(settings)
-    for key in ("gemini_api_key", "openai_api_key"):
+    for key in _SECRET_KEYS:
         raw = str(out.get(key) or "")
         out[f"{key}_set"] = bool(raw)
         out[key] = f"••••{raw[-4:]}" if len(raw) >= 4 else ("••••" if raw else "")
     return out
+
+
+def _connectors_summary(oauth: OAuthManager, settings: dict[str, Any]) -> dict[str, Any]:
+    g_tok = oauth.store.get("google")
+    m_tok = oauth.store.get("microsoft")
+    return {
+        "federated_enabled": bool(settings.get("federated_search_enabled", True)),
+        "google": {
+            "configured": bool(str(settings.get("google_client_id") or "").strip()),
+            "connected": bool(g_tok),
+            "account": (g_tok or {}).get("account", ""),
+            "display_name": (g_tok or {}).get("display_name", ""),
+            "auth": oauth.auth_state("google"),
+            "services": {
+                "gmail": bool(settings.get("google_enable_gmail", True)),
+                "gdrive": bool(settings.get("google_enable_drive", True)),
+                "gchat": bool(settings.get("google_enable_chat", True)),
+            },
+        },
+        "microsoft": {
+            "configured": bool(str(settings.get("microsoft_client_id") or "").strip()),
+            "connected": bool(m_tok),
+            "account": (m_tok or {}).get("account", ""),
+            "display_name": (m_tok or {}).get("display_name", ""),
+            "tenant_id": str(settings.get("microsoft_tenant_id") or "organizations"),
+            "auth": oauth.auth_state("microsoft"),
+            "services": {
+                "outlook": bool(settings.get("microsoft_enable_mail", True)),
+                "onedrive": bool(settings.get("microsoft_enable_files", True)),
+                "teams": bool(settings.get("microsoft_enable_teams", True)),
+            },
+        },
+    }
 
 
 def create_app(db_path: Path | None = None, start_services: bool = True) -> FastAPI:
@@ -87,6 +153,7 @@ def create_app(db_path: Path | None = None, start_services: bool = True) -> Fast
         clip_model_name=str(cfg.get("clip_model", "clip-ViT-B-32")),
     )
     indexer = Indexer(db=db, embeddings=embeddings)
+    oauth = OAuthManager(store=TokenStore(db.db_path.parent / "tokens.json"))
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -97,10 +164,11 @@ def create_app(db_path: Path | None = None, start_services: bool = True) -> Fast
             indexer.stop_background_services()
         db.close()
 
-    app = FastAPI(title="Sift File Search", version="1.0.0", lifespan=lifespan)
+    app = FastAPI(title="Sift File Search", version="1.1.0", lifespan=lifespan)
     app.state.db = db
     app.state.embeddings = embeddings
     app.state.indexer = indexer
+    app.state.oauth = oauth
 
     # ── Status & Overview ────────────────────────────────────────────────────
 
@@ -113,6 +181,7 @@ def create_app(db_path: Path | None = None, start_services: bool = True) -> Fast
             "index": indexer.status(),
             "embeddings": embeddings.status(),
             "cloud": cloud_status(settings),
+            "connectors": _connectors_summary(oauth, settings),
             "ocr_available": ocr_available(),
             "data_dir": str(get_data_dir()),
         }
@@ -128,7 +197,9 @@ def create_app(db_path: Path | None = None, start_services: bool = True) -> Fast
         sort: str = Query("relevance"),
         limit: int = Query(40, ge=1, le=200),
         use_cloud: bool | None = Query(None),
+        sources: str | None = Query(None),
     ) -> dict[str, Any]:
+        source_list = [s.strip() for s in sources.split(",") if s.strip()] if sources else None
         return run_search(
             db,
             embeddings,
@@ -139,6 +210,8 @@ def create_app(db_path: Path | None = None, start_services: bool = True) -> Fast
             sort=sort,
             limit=limit,
             use_cloud=use_cloud,
+            oauth=oauth,
+            sources=source_list,
         )
 
     @app.get("/api/recent")
@@ -330,6 +403,7 @@ def create_app(db_path: Path | None = None, start_services: bool = True) -> Fast
         return {
             "settings": _mask_settings(raw),
             "cloud": cloud_status(raw),
+            "connectors": _connectors_summary(oauth, raw),
             "embeddings": embeddings.status(),
             "ocr_available": ocr_available(),
         }
@@ -340,7 +414,7 @@ def create_app(db_path: Path | None = None, start_services: bool = True) -> Fast
         data = body.model_dump(exclude_none=True)
         for k, v in data.items():
             # Skip masked placeholders sent back untouched by the UI
-            if k in {"gemini_api_key", "openai_api_key"} and isinstance(v, str) and v.startswith("••••"):
+            if k in _SECRET_KEYS and isinstance(v, str) and v.startswith("••••"):
                 continue
             updates[k] = v
 
@@ -355,6 +429,7 @@ def create_app(db_path: Path | None = None, start_services: bool = True) -> Fast
         return {
             "settings": _mask_settings(saved),
             "cloud": cloud_status(saved),
+            "connectors": _connectors_summary(oauth, saved),
             "embeddings": embeddings.status(),
         }
 
@@ -362,6 +437,73 @@ def create_app(db_path: Path | None = None, start_services: bool = True) -> Fast
     def api_test_cloud() -> dict[str, Any]:
         settings = db.get_settings()
         ok, msg = test_cloud_connection(settings)
+        return {"ok": ok, "message": msg}
+
+    # ── Work Account Connectors (Google Workspace & Microsoft 365) ───────────
+
+    @app.get("/api/connectors/status")
+    def api_connectors_status() -> dict[str, Any]:
+        return _connectors_summary(oauth, db.get_settings())
+
+    @app.post("/api/connectors/{provider}/connect")
+    def api_connector_connect(provider: str, open_browser: bool = Query(True)) -> dict[str, Any]:
+        if provider not in {"google", "microsoft"}:
+            raise HTTPException(status_code=404, detail="Unknown connector provider.")
+        settings = db.get_settings()
+        try:
+            if provider == "google":
+                state = oauth.start_pkce_flow(
+                    "google",
+                    authorize_url=GOOGLE_AUTH_URL,
+                    token_url=GOOGLE_TOKEN_URL,
+                    client_id=str(settings.get("google_client_id") or "").strip(),
+                    client_secret=str(settings.get("google_client_secret") or "").strip(),
+                    scopes=google_scopes(settings),
+                    extra_auth_params={"access_type": "offline", "prompt": "consent"},
+                    redirect_port=8766,
+                    open_browser=open_browser,
+                    profile_fetcher=fetch_google_profile,
+                )
+            else:
+                state = oauth.start_pkce_flow(
+                    "microsoft",
+                    authorize_url=microsoft_authorize_url(settings),
+                    token_url=microsoft_token_url(settings),
+                    client_id=str(settings.get("microsoft_client_id") or "").strip(),
+                    client_secret=str(settings.get("microsoft_client_secret") or "").strip(),
+                    scopes=microsoft_scopes(settings),
+                    extra_auth_params={"prompt": "select_account"},
+                    redirect_port=8767,
+                    open_browser=open_browser,
+                    profile_fetcher=fetch_microsoft_profile,
+                )
+            return {"ok": True, "auth": state}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/connectors/{provider}/auth-state")
+    def api_connector_auth_state(provider: str) -> dict[str, Any]:
+        if provider not in {"google", "microsoft"}:
+            raise HTTPException(status_code=404, detail="Unknown connector provider.")
+        return {"auth": oauth.auth_state(provider), "connectors": _connectors_summary(oauth, db.get_settings())}
+
+    @app.post("/api/connectors/{provider}/disconnect")
+    def api_connector_disconnect(provider: str) -> dict[str, Any]:
+        if provider not in {"google", "microsoft"}:
+            raise HTTPException(status_code=404, detail="Unknown connector provider.")
+        oauth.disconnect(provider)
+        return {"ok": True, "connectors": _connectors_summary(oauth, db.get_settings())}
+
+    @app.post("/api/connectors/{provider}/test")
+    def api_connector_test(provider: str) -> dict[str, Any]:
+        if provider not in {"google", "microsoft"}:
+            raise HTTPException(status_code=404, detail="Unknown connector provider.")
+        settings = db.get_settings()
+        ok, msg = (
+            test_google_connection(oauth, settings)
+            if provider == "google"
+            else test_microsoft_connection(oauth, settings)
+        )
         return {"ok": ok, "message": msg}
 
     # ── Static Frontend ──────────────────────────────────────────────────────
